@@ -1,104 +1,88 @@
 # AppCloner
 
 Clonador de aplicaciones para Windows con sesiones independientes. Cada "clon"
-abre la misma app con su propio inicio de sesion, aislado de los demas, para que
+abre la misma app con su propio inicio de sesión, aislado de los demás, para que
 puedas tener varias cuentas abiertas a la vez (por ejemplo dos WhatsApp, tres
-Chrome, dos Discord...).
+Chrome, dos Discord…).
 
 > English: AppCloner is a Windows app cloner with isolated sessions — run the
-> same app several times, each clone signed in to a different account. The UI is
-> available in Español, English, 中文, Português, Français and Deutsch (switch it
-> from the sidebar).
+> same app several times, each clone signed in to a different account. UI in
+> Español, English, 中文, Português, Français and Deutsch.
 
-Interfaz profesional con tema claro (por defecto), oscuro o del sistema, y en
-6 idiomas: español, ingles, chino, portugues, frances y aleman (selector en la
-barra lateral; por defecto usa el idioma de Windows).
+Interfaz profesional con tema claro (por defecto), oscuro o del sistema, en 6
+idiomas, y muchas funciones (ver abajo).
 
 ![AppCloner](docs/screenshot.png)
 
+## Instalación
+
+- Portátil: descarga `AppCloner.exe` de la [última release](https://github.com/EazyHood/AppCloner/releases/latest).
+  No necesita Python ni instalación; doble clic y listo.
+- Instalador: `AppCloner-Setup.exe` de la release (crea accesos directos).
+- winget (cuando esté publicado): `winget install EazyHood.AppCloner`.
+
+La primera vez, Windows SmartScreen puede pedir confirmación por ser un binario
+sin firmar ("Más información" → "Ejecutar de todas formas").
+
 ## Funciones
 
-- Crear, editar, duplicar y eliminar clones; crear varios de golpe.
-- Anadir clones "desde apps instaladas" (detecta las del menu Inicio).
-- Vista en cuadricula o lista; buscar, ordenar (manual/nombre/recientes/mas
-  usados), etiquetas y filtro por etiqueta, favoritos fijados arriba, reordenar.
-- Abrir, detener un clon, y "Cerrar todo"; indicador de "en ejecucion" (fiable
-  incluso tras reiniciar el gestor).
-- Accesos directos en escritorio, menu Inicio y arranque de Windows; se
-  mantienen solos (se actualizan al renombrar, se borran al eliminar).
-- Ficha de detalles por clon (tamano en disco, veces abierto, ultima vez,
-  comando de lanzamiento con "copiar"), notas, variables de entorno propias.
-- Reiniciar sesion, reubicar la app, exportar/importar la configuracion.
-- Atajos: Ctrl+N nuevo, Ctrl+F buscar, F5 refrescar, Ctrl+Q cerrar todos.
-- Interfaz en 6 idiomas (es/en/zh/pt/fr/de) con deteccion del idioma de Windows.
+Básico
+- Crear, editar, duplicar, archivar y eliminar clones (con papelera y restaurar).
+- Añadir "desde apps instaladas" (incluye apps de la Microsoft Store).
+- Crear varios clones de golpe; plantillas para configuraciones repetidas.
+- Vistas cuadrícula / lista / iconos; buscar, ordenar, etiquetas, grupos, favoritos.
+- Accesos directos en escritorio, menú Inicio y arranque; menú "Clonar con AppCloner"
+  en el Explorador.
 
-## Ejecutable (.exe) — sin requisitos
+Aislamiento
+- Por carpeta (`--user-data-dir` / perfil) para navegadores y Electron.
+- Por redirección de entorno para apps nativas.
+- Modo Sandboxie-Plus y "otra cuenta de Windows" para las apps difíciles
+  (Steam, Epic, Spotify, apps con sesión en el registro).
+- Verificador que te dice si un clon se aisló de verdad.
 
-Compila un unico `AppCloner.exe` que NO necesita Python ni nada instalado:
-ejecuta `build.bat` (requiere Python + `pip install -r requirements.txt` +
-`pip install pyinstaller`). Queda en `dist\AppCloner.exe`; haz doble clic y
-listo. Puedes copiarlo/moverlo a donde quieras; sus datos se crean en una
-carpeta `data` junto al .exe. Windows SmartScreen puede pedir confirmacion la
-primera vez por ser un ejecutable sin firmar ("Mas informacion" -> "Ejecutar de
-todas formas").
+Potencia
+- Proxy y user-agent por clon (navegadores).
+- PIN por clon, cifrado del perfil (EFS), clon invitado (efímero).
+- Perfiles de arranque (abrir un grupo de clones con un clic), programar aperturas.
+- Abrir en un monitor concreto y recordar posición/tamaño.
+- Copia de seguridad de un clon (con su sesión) y restauración.
+- Estadísticas: RAM, nº de procesos y tiempo de uso por clon.
+- Bandeja del sistema, notificaciones nativas, aviso de actualizaciones.
+- Exportar/importar toda la configuración.
+- 6 idiomas y accesibilidad (escala, alto contraste, reducir animaciones).
+- Atajos: Ctrl+N nuevo, Ctrl+F buscar, F5 refrescar, Ctrl+Q cerrar todos,
+  Ctrl+, preferencias, Supr eliminar selección.
 
-## Como usar
+Ver la [tabla de compatibilidad por app](docs/COMPATIBILITY.md).
 
-1. Ejecuta `dist\AppCloner.exe` (o, desde el codigo, `run.bat` / `python -m appcloner`).
-2. Pulsa "Nuevo clon", ponle un nombre y elige la app (.exe) que quieres duplicar.
-3. AppCloner detecta la app y elige el mejor metodo de aislamiento.
-4. Deja marcada la casilla "Crear acceso directo en el escritorio" (activada por
-   defecto) para que el clon aparezca como icono en tu escritorio; asi lo abres
-   directamente con doble clic, sin pasar por el gestor.
-5. Pulsa "Abrir" en la tarjeta del clon. Inicia sesion con la cuenta que quieras.
-6. Crea mas clones de la misma app para mas cuentas. Cada uno recuerda su sesion.
+## Cómo funciona el aislamiento
 
-El acceso directo se mantiene solo: si renombras el clon se actualiza, y si lo
-eliminas (o desmarcas la casilla) se borra. Tambien puedes crearlo o quitarlo
-despues desde el menu (⋯) de la tarjeta, junto con editar, duplicar, abrir su
-carpeta de datos, reiniciar la sesion o eliminar el clon.
+No se copia ni se modifica la app original: cada clon se lanza con su propio
+espacio de datos. Es comodidad para separar cuentas, no una barrera de seguridad.
+Algunas apps (sesión en el registro, Store no-Electron, instancia única global)
+necesitan el modo Sandboxie o una cuenta de Windows aparte; AppCloner te avisa.
 
-## Como funciona el aislamiento
+Ten en cuenta los términos de uso de cada app.
 
-No se copia ni se modifica la app original. Cada clon se lanza con su propio
-espacio de datos:
+## Desde el código / compilar
 
-- Navegadores (Chrome, Edge, Brave, Vivaldi, Opera) y Firefox: se usa el flag
-  oficial de perfil (`--user-data-dir` / `-profile`). Aislamiento fiable.
-- Apps de Electron (Discord, Slack, WhatsApp, Signal, Teams clasico, Telegram):
-  se usa su flag de carpeta de datos; Discord ademas con `--multi-instance`.
-- Otras apps de escritorio: se redirige el entorno (APPDATA / LOCALAPPDATA /
-  TEMP) a carpetas propias del clon. Funciona con la mayoria de apps que guardan
-  la sesion como archivos.
+`pip install -r requirements.txt` y `python -m appcloner`. Para el .exe:
+`pip install pyinstaller` y ejecuta `build.bat` (sale en `dist\AppCloner.exe`).
+Tests: `pytest -q`. Lint: `ruff check appcloner tests`.
 
-La ventana "Nuevo clon" te dice, para la app elegida, si el aislamiento es
-fiable, tiene matices o es limitado.
+## Contribuir
 
-## Limitaciones (importante)
+Reportes de compatibilidad, recetas de apps y traducciones son bienvenidos: ver
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
-Este es un aislamiento por espacio de usuario, sin permisos de administrador. No
-es una barrera de seguridad; es comodidad para separar sesiones. Algunas apps no
-se pueden clonar solo con este metodo:
+## Apoyar
 
-- Apps que guardan la sesion en el Registro de Windows (HKCU).
-- Apps de la Microsoft Store (UWP): WhatsApp Store, Teams nuevo, Spotify Store.
-- Apps de instancia unica global: Steam, Epic Games, Spotify.
+AppCloner es gratis y de código abierto (MIT). Si te resulta útil, puedes
+apoyarlo con una estrella en GitHub o una donación (GitHub Sponsors / Ko-fi,
+enlaces en la pestaña "Sponsor" del repo). Sin límites artificiales ni funciones
+de pago: todo lo de arriba es gratis.
 
-Para esas, la via robusta es una cuenta de Windows aparte o un sandbox
-(Sandboxie-Plus / Windows Sandbox). AppCloner te avisa cuando una app cae en
-estos casos.
+## Licencia
 
-Ten en cuenta los terminos de uso de cada app: en algunos juegos o servicios,
-usar varias sesiones a la vez puede ir contra sus normas.
-
-## Datos
-
-Todo lo de cada clon (perfil aislado, iconos, config) vive en la carpeta `data/`
-junto a la app. El boton "Carpeta de datos" de la barra lateral la abre.
-
-## Requisitos
-
-Para usar `dist\AppCloner.exe`: ninguno (ni Python).
-
-Solo para ejecutar desde el codigo o recompilar: Python 3.10+ con `customtkinter`
-y `pillow` (`pip install -r requirements.txt`), y `pyinstaller` para el .exe.
+MIT. Ver [LICENSE](LICENSE).
