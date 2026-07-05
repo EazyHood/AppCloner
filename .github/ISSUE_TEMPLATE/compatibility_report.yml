@@ -1,0 +1,27 @@
+name: Compatibilidad de una app / App compatibility
+description: Cuenta si una app se clona bien o mal (ayuda a la tabla de compatibilidad)
+labels: [compatibility]
+body:
+  - type: input
+    id: app
+    attributes:
+      label: App
+      placeholder: Steam, LINE, KakaoTalk…
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: ¿Se clona bien? / Does it clone well?
+      options:
+        - Sí, aislamiento perfecto (carpeta)
+        - Sí, pero solo con Sandboxie / otra cuenta
+        - Parcial (algunas cosas se comparten)
+        - No se puede clonar
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Detalles / Notes
+      description: Método usado, flags, qué observaste. Si sabes la receta, pega el JSON.
