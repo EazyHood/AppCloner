@@ -1270,7 +1270,7 @@ class App(ctk.CTk):
             pass
 
     def open_donate(self):
-        self._open_url("https://github.com/sponsors/EazyHood")
+        self._open_url("https://ko-fi.com/eazyhood")
 
     # -------------------------------------------------------------- tray/cierre
     def show_from_tray(self):

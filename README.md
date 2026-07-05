@@ -8,6 +8,7 @@ Run the same app several times, each clone signed in to a different account
 
 [![Download](https://img.shields.io/github/v/release/EazyHood/AppCloner?label=Download&style=for-the-badge)](https://github.com/EazyHood/AppCloner/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/EazyHood/AppCloner/total?style=for-the-badge&label=Downloads)](https://github.com/EazyHood/AppCloner/releases)
+[![Ko-fi](https://img.shields.io/badge/Ko--fi-Donate-ff5e5b?style=for-the-badge&logo=kofi&logoColor=white)](https://ko-fi.com/eazyhood)
 [![Sponsor](https://img.shields.io/badge/%E2%9D%A4%20Sponsor-EazyHood-db61a2?style=for-the-badge&logo=githubsponsors)](https://github.com/sponsors/EazyHood)
 [![License](https://img.shields.io/badge/License-Free%20use%2C%20no%20resale-2b5fd0?style=for-the-badge)](LICENSE)
 
@@ -87,8 +88,9 @@ Compatibility reports, app recipes and translations are welcome — see
 ## Support
 
 AppCloner is free to use. If it helps you, consider a star on GitHub or a
-donation via **[GitHub Sponsors](https://github.com/sponsors/EazyHood)**. There
-are no paywalls or locked features — everything above is free.
+donation via **[Ko-fi](https://ko-fi.com/eazyhood)** (or
+[GitHub Sponsors](https://github.com/sponsors/EazyHood)). There are no paywalls
+or locked features — everything above is free.
 
 ## License & ownership
 
