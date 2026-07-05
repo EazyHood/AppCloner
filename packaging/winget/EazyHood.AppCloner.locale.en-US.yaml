@@ -1,0 +1,15 @@
+PackageIdentifier: EazyHood.AppCloner
+PackageVersion: 3.0.0
+PackageLocale: en-US
+Publisher: EazyHood
+PublisherUrl: https://github.com/EazyHood
+PackageName: AppCloner
+PackageUrl: https://github.com/EazyHood/AppCloner
+License: MIT
+ShortDescription: Clone Windows apps with independent sessions (multiple accounts of the same app at once).
+Tags:
+  - clone
+  - multi-account
+  - sessions
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0
