@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AppCloner — clone Windows apps with independent sessions</title>
+<meta name="description" content="Run the same Windows app several times, each clone signed in to a different account. Free, open, 6 languages.">
+<meta property="og:title" content="AppCloner">
+<meta property="og:description" content="Clone Windows apps with independent sessions — multiple accounts of the same app, at once.">
+<meta property="og:image" content="social-preview.png">
+<meta property="og:type" content="website">
+<style>
+  :root{--accent:#2b5fd0;--accent2:#6e63f0;--bg:#0f1220;--card:#171a2b;--text:#eef1fb;--muted:#a7b0c8;--stroke:#262c44}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:"Segoe UI",system-ui,Arial,sans-serif;background:var(--bg);color:var(--text)}
+  a{color:inherit}
+  .wrap{max-width:1060px;margin:0 auto;padding:0 20px}
+  .hero{background:linear-gradient(120deg,var(--accent),var(--accent2));padding:64px 0 72px;text-align:center}
+  .hero h1{font-size:54px;margin:14px 0 6px;letter-spacing:-1px}
+  .hero p{font-size:20px;margin:0 auto 26px;max-width:640px;color:#eaf0ff}
+  .logo{width:96px;height:96px;border-radius:22px;box-shadow:0 14px 40px rgba(0,0,0,.3)}
+  .btns{display:flex;gap:14px;justify-content:center;flex-wrap:wrap;margin-top:10px}
+  .btn{display:inline-block;padding:14px 26px;border-radius:12px;font-weight:700;text-decoration:none;font-size:16px}
+  .btn.primary{background:#fff;color:var(--accent)}
+  .btn.ghost{background:rgba(255,255,255,.14);color:#fff;border:1px solid rgba(255,255,255,.35)}
+  .btn.love{background:#db61a2;color:#fff}
+  section{padding:56px 0}
+  h2{font-size:30px;text-align:center;margin:0 0 34px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:18px}
+  .card{background:var(--card);border:1px solid var(--stroke);border-radius:16px;padding:22px}
+  .card h3{margin:0 0 8px;font-size:17px}
+  .card p{margin:0;color:var(--muted);font-size:14px;line-height:1.55}
+  .shots{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  .shots img{width:100%;border-radius:12px;border:1px solid var(--stroke)}
+  .note{color:var(--muted);text-align:center;font-size:14px;max-width:720px;margin:14px auto 0}
+  footer{border-top:1px solid var(--stroke);padding:30px 0;text-align:center;color:var(--muted);font-size:14px}
+  @media(max-width:720px){.hero h1{font-size:40px}.shots{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+  <div class="hero">
+    <div class="wrap">
+      <img class="logo" src="logo.png" onerror="this.style.display='none'" alt="">
+      <h1>AppCloner</h1>
+      <p>Clone Windows apps with independent sessions — run the same app several times, each clone signed in to a different account.</p>
+      <div class="btns">
+        <a class="btn primary" href="https://github.com/EazyHood/AppCloner/releases/latest">Download for Windows</a>
+        <a class="btn ghost" href="https://github.com/EazyHood/AppCloner">View on GitHub</a>
+        <a class="btn love" href="https://github.com/sponsors/EazyHood">❤ Sponsor</a>
+      </div>
+    </div>
+  </div>
+
+  <section class="wrap">
+    <h2>Why AppCloner</h2>
+    <div class="grid">
+      <div class="card"><h3>Multiple accounts</h3><p>Two WhatsApps, three Chromes, two Discords — each clone keeps its own login, isolated from the rest.</p></div>
+      <div class="card"><h3>Reliable isolation</h3><p>Folder profiles for browsers &amp; Electron, environment redirection for native apps, and Sandboxie / separate-account modes for the hard ones.</p></div>
+      <div class="card"><h3>Beautiful &amp; simple</h3><p>Light / dark / system themes, soft shadows, grid &amp; icon views, groups, favorites and search.</p></div>
+      <div class="card"><h3>Power features</h3><p>Per-clone PIN &amp; encryption, proxy/user-agent, launch profiles, scheduling, backups, system tray and stats.</p></div>
+      <div class="card"><h3>6 languages</h3><p>English (default), Español, 中文, Português, Français, Deutsch — switch anytime.</p></div>
+      <div class="card"><h3>Free &amp; portable</h3><p>A single <code>AppCloner.exe</code> — no install, no requirements. Free to use.</p></div>
+    </div>
+  </section>
+
+  <section class="wrap">
+    <h2>Screenshots</h2>
+    <div class="shots">
+      <img src="screenshot.png" alt="Light theme">
+      <img src="screenshot-dark.png" alt="Dark theme">
+    </div>
+    <p class="note">On first run, Windows SmartScreen may ask for confirmation because the binary is unsigned — click "More info" → "Run anyway".</p>
+  </section>
+
+  <footer>
+    <p>© 2026 EazyHood — sole author and owner. Free to use, resale not permitted.
+    · <a href="https://github.com/EazyHood/AppCloner">GitHub</a>
+    · <a href="https://github.com/sponsors/EazyHood">Sponsor</a></p>
+  </footer>
+</body>
+</html>

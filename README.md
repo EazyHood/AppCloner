@@ -1,19 +1,18 @@
 <div align="center">
 
-# AppCloner
+[![AppCloner](docs/banner.png)](https://github.com/EazyHood/AppCloner)
 
 **Clone Windows apps with independent sessions.**
 Run the same app several times, each clone signed in to a different account
 (two WhatsApps, three Chromes, two Discords…).
 
 [![Download](https://img.shields.io/github/v/release/EazyHood/AppCloner?label=Download&style=for-the-badge)](https://github.com/EazyHood/AppCloner/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/EazyHood/AppCloner/total?style=for-the-badge&label=Downloads)](https://github.com/EazyHood/AppCloner/releases)
 [![Sponsor](https://img.shields.io/badge/%E2%9D%A4%20Sponsor-EazyHood-db61a2?style=for-the-badge&logo=githubsponsors)](https://github.com/sponsors/EazyHood)
 [![License](https://img.shields.io/badge/License-Free%20use%2C%20no%20resale-2b5fd0?style=for-the-badge)](LICENSE)
 
 Professional UI with light / dark / system themes, soft shadows, and 6 languages
 (English, Español, 中文, Português, Français, Deutsch). **Default language: English.**
-
-![AppCloner — light](docs/screenshot.png)
 
 </div>
 
