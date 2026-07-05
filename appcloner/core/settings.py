@@ -9,7 +9,7 @@ _DEFAULTS = {
     "theme": "light",        # light | dark | system
     "view": "grid",          # grid | list | icons
     "sort": "manual",        # manual | name | recent | used
-    "language": "system",    # es | en | zh | pt | fr | de | system
+    "language": "en",        # en | es | zh | pt | fr | de | system (English by default)
     "ui_scale": 1.0,         # 0.8 .. 1.5 (accesibilidad)
     "high_contrast": False,  # tema de alto contraste (accesibilidad)
     "reduce_motion": False,  # sin animaciones (accesibilidad)
