@@ -15,6 +15,8 @@ Run the same app several times, each clone signed in to a different account
 Professional UI with light / dark / system themes, soft shadows, and 6 languages
 (English, Español, 中文, Português, Français, Deutsch). **Default language: English.**
 
+![AppCloner demo](docs/demo.gif)
+
 </div>
 
 ## Screenshots
@@ -91,6 +93,12 @@ AppCloner is free to use. If it helps you, consider a star on GitHub or a
 donation via **[Ko-fi](https://ko-fi.com/eazyhood)** (or
 [GitHub Sponsors](https://github.com/sponsors/EazyHood)). There are no paywalls
 or locked features — everything above is free.
+
+## Star history
+
+If you find AppCloner useful, a ⭐ helps others discover it.
+
+[![Star History Chart](https://api.star-history.com/svg?repos=EazyHood/AppCloner&type=Date)](https://star-history.com/#EazyHood/AppCloner&Date)
 
 ## License & ownership
 
