@@ -17,34 +17,35 @@ CLONE_COLORS = [
 ]
 
 LIGHT = {
-    "bg": "#f4f5f7", "sidebar": "#ffffff", "topbar": "#ffffff",
-    "card": "#ffffff", "card_hover": "#f6f8fb", "input": "#ffffff",
+    "bg": "#f3f5fa", "bg2": "#e8ecf5", "sidebar": "#ffffff", "topbar": "#ffffff",
+    "card": "#ffffff", "card_hover": "#f5f8ff", "input": "#f7f9fc",
     "input_border": "#d4dae2", "stroke": "#e4e7ec", "stroke_soft": "#eef0f3",
-    "text": "#1a1e27", "muted": "#5c6472", "faint": "#98a0af",
-    "accent": "#2b5fd0", "accent_hover": "#2450b4", "accent_soft": "#e9eefb",
+    "text": "#161b26", "muted": "#5c6472", "faint": "#98a0af",
+    "accent": "#2b5fd0", "accent2": "#5b76f0", "accent_hover": "#2450b4", "accent_soft": "#e9eefb",
     "on_accent": "#ffffff",
     "green": "#1a8f4e", "green_soft": "#e4f6ea",
     "amber": "#96660a", "amber_soft": "#f9efd8",
     "red": "#cf3d36", "red_hover": "#b5322c", "red_soft": "#fbe7e5",
-    "shadow": "#e9ebef",
+    "shadow": "#d7dce6",
 }
 
 DARK = {
-    "bg": "#15171c", "sidebar": "#1b1e24", "topbar": "#1b1e24",
-    "card": "#202329", "card_hover": "#272b32", "input": "#202329",
+    "bg": "#14161b", "bg2": "#0d0f14", "sidebar": "#191c22", "topbar": "#191c22",
+    "card": "#1f232b", "card_hover": "#272c35", "input": "#1c1f26",
     "input_border": "#343b45", "stroke": "#2c313a", "stroke_soft": "#23272e",
-    "text": "#e7eaf0", "muted": "#98a1b1", "faint": "#5f6672",
-    "accent": "#4d82f0", "accent_hover": "#3f70d8", "accent_soft": "#1f2b45",
+    "text": "#e9ecf3", "muted": "#98a1b1", "faint": "#5f6672",
+    "accent": "#4d82f0", "accent2": "#7a63f0", "accent_hover": "#3f70d8", "accent_soft": "#1f2b45",
     "on_accent": "#ffffff",
     "green": "#35bd6c", "green_soft": "#16301f",
     "amber": "#e0a53a", "amber_soft": "#322810",
     "red": "#ef6a61", "red_hover": "#d8564d", "red_soft": "#331f1e",
-    "shadow": "#101215",
+    "shadow": "#0a0c10",
 }
 
 # Alto contraste (accesibilidad): negro puro, texto blanco, bordes marcados.
 HIGH_CONTRAST = {
-    "bg": "#000000", "sidebar": "#000000", "topbar": "#000000",
+    "bg": "#000000", "bg2": "#000000", "accent2": "#ffff00",
+    "sidebar": "#000000", "topbar": "#000000",
     "card": "#000000", "card_hover": "#1a1a1a", "input": "#000000",
     "input_border": "#ffffff", "stroke": "#ffffff", "stroke_soft": "#c8c8c8",
     "text": "#ffffff", "muted": "#f0f000", "faint": "#c8c8c8",
@@ -57,8 +58,8 @@ HIGH_CONTRAST = {
 }
 
 # Atributos exportados (se rellenan en apply()).
-BG = SIDEBAR = TOPBAR = CARD = CARD_HOVER = INPUT = INPUT_BORDER = ""
-STROKE = STROKE_SOFT = TEXT = MUTED = FAINT = ACCENT = ACCENT_HOVER = ""
+BG = BG2 = SIDEBAR = TOPBAR = CARD = CARD_HOVER = INPUT = INPUT_BORDER = ""
+STROKE = STROKE_SOFT = TEXT = MUTED = FAINT = ACCENT = ACCENT2 = ACCENT_HOVER = ""
 ACCENT_SOFT = ON_ACCENT = GREEN = GREEN_SOFT = AMBER = AMBER_SOFT = ""
 RED = RED_HOVER = RED_SOFT = SHADOW = ""
 MODE = "light"
@@ -71,8 +72,8 @@ def apply(mode: str, high_contrast: bool = False, accent: str | None = None) -> 
     de acento (p. ej. el de Windows) si se pasa.
     """
     global MODE
-    global BG, SIDEBAR, TOPBAR, CARD, CARD_HOVER, INPUT, INPUT_BORDER, STROKE, STROKE_SOFT
-    global TEXT, MUTED, FAINT, ACCENT, ACCENT_HOVER, ACCENT_SOFT, ON_ACCENT
+    global BG, BG2, SIDEBAR, TOPBAR, CARD, CARD_HOVER, INPUT, INPUT_BORDER, STROKE, STROKE_SOFT
+    global TEXT, MUTED, FAINT, ACCENT, ACCENT2, ACCENT_HOVER, ACCENT_SOFT, ON_ACCENT
     global GREEN, GREEN_SOFT, AMBER, AMBER_SOFT, RED, RED_HOVER, RED_SOFT, SHADOW
     if high_contrast:
         MODE = "dark"
@@ -80,11 +81,11 @@ def apply(mode: str, high_contrast: bool = False, accent: str | None = None) -> 
     else:
         MODE = "dark" if mode == "dark" else "light"
         p = DARK if MODE == "dark" else LIGHT
-    BG, SIDEBAR, TOPBAR = p["bg"], p["sidebar"], p["topbar"]
+    BG, BG2, SIDEBAR, TOPBAR = p["bg"], p["bg2"], p["sidebar"], p["topbar"]
     CARD, CARD_HOVER, INPUT = p["card"], p["card_hover"], p["input"]
     INPUT_BORDER, STROKE, STROKE_SOFT = p["input_border"], p["stroke"], p["stroke_soft"]
     TEXT, MUTED, FAINT = p["text"], p["muted"], p["faint"]
-    ACCENT, ACCENT_HOVER, ACCENT_SOFT = p["accent"], p["accent_hover"], p["accent_soft"]
+    ACCENT, ACCENT2, ACCENT_HOVER, ACCENT_SOFT = p["accent"], p["accent2"], p["accent_hover"], p["accent_soft"]
     ON_ACCENT = p["on_accent"]
     GREEN, GREEN_SOFT = p["green"], p["green_soft"]
     AMBER, AMBER_SOFT = p["amber"], p["amber_soft"]
@@ -93,7 +94,18 @@ def apply(mode: str, high_contrast: bool = False, accent: str | None = None) -> 
     if accent and not high_contrast:
         ACCENT = accent
         ACCENT_HOVER = _darken(accent, 0.12)
+        ACCENT2 = _lighten(accent, 0.18)
     return MODE
+
+
+def _lighten(hex_color: str, amount: float) -> str:
+    try:
+        h = hex_color.lstrip("#")
+        r, g, b = (int(h[i:i + 2], 16) for i in (0, 2, 4))
+        r, g, b = (int(c + (255 - c) * amount) for c in (r, g, b))
+        return f"#{r:02x}{g:02x}{b:02x}"
+    except (ValueError, IndexError):
+        return hex_color
 
 
 def _darken(hex_color: str, amount: float) -> str:

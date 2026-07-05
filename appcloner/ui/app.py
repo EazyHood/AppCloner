@@ -19,7 +19,7 @@ from ..core.launcher import LaunchError
 from ..core.manager import Manager
 from ..core.model import Clone
 from ..core.settings import Settings, resolve_theme
-from . import theme
+from . import graphics, theme
 from .dialogs import (
     AboutDialog,
     AppPickerDialog,
@@ -52,16 +52,21 @@ ICON_H = 128
 class CloneCard(ctk.CTkFrame):
     def __init__(self, master, app: "App", clone: Clone, view: str = "grid"):
         h = {"grid": GRID_H, "list": 64, "icons": ICON_H}[view]
-        super().__init__(master, fg_color=theme.CARD, corner_radius=12, height=h,
+        w = {"grid": GRID_W, "list": 420, "icons": ICON_W}[view]
+        super().__init__(master, fg_color=theme.CARD, corner_radius=14, height=h, width=w,
                          border_width=1, border_color=theme.STROKE)
         self.app = app
         self.clone = clone
         self.view = view
         self.grid_propagate(False)
         self.pack_propagate(False)
-        rail = ctk.CTkFrame(self, fg_color=clone.accent, width=5, corner_radius=0)
         if view != "icons":
-            rail.pack(side="left", fill="y")
+            railimg = graphics.rail(h, clone.accent, theme._darken(clone.accent, 0.30), width=6)
+            if railimg:
+                self._railimg = railimg
+                ctk.CTkLabel(self, text="", image=railimg).pack(side="left", fill="y")
+            else:
+                ctk.CTkFrame(self, fg_color=clone.accent, width=6, corner_radius=0).pack(side="left", fill="y")
         {"grid": self._build_grid, "list": self._build_list,
          "icons": self._build_icons}[view]()
         for w in [self, getattr(self, "_content", self)]:
@@ -95,15 +100,18 @@ class CloneCard(ctk.CTkFrame):
         if not self.clone.exists:
             self._pill(pills, tr("app no encontrada"), theme.RED, theme.RED_SOFT).pack(side="left", padx=(6, 0))
         bottom = ctk.CTkFrame(content, fg_color="transparent"); bottom.pack(side="bottom", fill="x", pady=(8, 0))
-        self.open_btn = ctk.CTkButton(bottom, text=tr("Abrir"), width=104, height=32, font=theme.font(13, "bold"),
-                                      fg_color=theme.ACCENT, hover_color=theme.ACCENT_HOVER,
+        self.open_btn = ctk.CTkButton(bottom, text=" " + tr("Abrir"), width=108, height=34, font=theme.font(13, "bold"),
+                                      fg_color=theme.ACCENT, hover_color=theme.ACCENT_HOVER, corner_radius=9,
+                                      image=graphics.ctk_glyph("play", 13, theme.ON_ACCENT), compound="left",
                                       text_color=theme.ON_ACCENT, command=self._open)
         self.open_btn.pack(side="left")
-        self.stop_btn = ctk.CTkButton(bottom, text=tr("Detener"), width=76, height=32, font=theme.font(12),
+        self.stop_btn = ctk.CTkButton(bottom, text=" " + tr("Detener"), width=82, height=34, font=theme.font(12),
                                       fg_color="transparent", hover_color=theme.RED_SOFT, text_color=theme.RED,
+                                      image=graphics.ctk_glyph("stop", 11, theme.RED), compound="left", corner_radius=9,
                                       border_width=1, border_color=theme.STROKE, command=self._stop)
-        ctk.CTkButton(bottom, text="⋯", width=34, height=32, fg_color=theme.INPUT, hover_color=theme.CARD_HOVER,
-                      text_color=theme.TEXT, font=theme.font(15, "bold"), command=self._menu).pack(side="right")
+        ctk.CTkButton(bottom, text="", width=36, height=34, fg_color=theme.INPUT, hover_color=theme.CARD_HOVER,
+                      image=graphics.ctk_glyph("dots", 16, theme.MUTED), corner_radius=9,
+                      command=self._menu).pack(side="right")
 
     def _build_list(self):
         content = ctk.CTkFrame(self, fg_color="transparent")
@@ -115,14 +123,17 @@ class CloneCard(ctk.CTkFrame):
                      text_color=theme.TEXT, anchor="w").pack(fill="x")
         ctk.CTkLabel(info, text=self._trim(f"{self.clone.target_name}  ·  {tr(self.clone.strategy.name)}", 52),
                      font=theme.font(11), text_color=theme.MUTED, anchor="w").pack(fill="x")
-        ctk.CTkButton(content, text="⋯", width=34, height=32, fg_color=theme.INPUT, hover_color=theme.CARD_HOVER,
-                      text_color=theme.TEXT, font=theme.font(15, "bold"), command=self._menu).pack(side="right", padx=(8, 0))
-        self.open_btn = ctk.CTkButton(content, text=tr("Abrir"), width=90, height=32, font=theme.font(13, "bold"),
-                                      fg_color=theme.ACCENT, hover_color=theme.ACCENT_HOVER,
+        ctk.CTkButton(content, text="", width=36, height=34, fg_color=theme.INPUT, hover_color=theme.CARD_HOVER,
+                      image=graphics.ctk_glyph("dots", 16, theme.MUTED), corner_radius=9,
+                      command=self._menu).pack(side="right", padx=(8, 0))
+        self.open_btn = ctk.CTkButton(content, text=" " + tr("Abrir"), width=96, height=34, font=theme.font(13, "bold"),
+                                      fg_color=theme.ACCENT, hover_color=theme.ACCENT_HOVER, corner_radius=9,
+                                      image=graphics.ctk_glyph("play", 13, theme.ON_ACCENT), compound="left",
                                       text_color=theme.ON_ACCENT, command=self._open)
         self.open_btn.pack(side="right")
-        self.stop_btn = ctk.CTkButton(content, text=tr("Detener"), width=76, height=32, font=theme.font(12),
+        self.stop_btn = ctk.CTkButton(content, text=" " + tr("Detener"), width=82, height=34, font=theme.font(12),
                                       fg_color="transparent", hover_color=theme.RED_SOFT, text_color=theme.RED,
+                                      image=graphics.ctk_glyph("stop", 11, theme.RED), compound="left", corner_radius=9,
                                       border_width=1, border_color=theme.STROKE, command=self._stop)
         self.status_pill = self._pill(content, tr("En ejecucion"), theme.GREEN, theme.GREEN_SOFT)
         self.star = None
@@ -361,6 +372,10 @@ class App(ctk.CTk):
         ctk.CTkButton(rowb, text=tr("Mas") + " ▾", width=64, height=32, font=theme.font(11), fg_color=theme.INPUT,
                       hover_color=theme.CARD_HOVER, text_color=theme.MUTED, border_width=1, border_color=theme.STROKE,
                       command=self._more_menu).pack(side="left", padx=(6, 0))
+        ctk.CTkButton(foot, text=" " + tr("Support the project"), height=34, font=theme.font(12, "bold"),
+                      image=graphics.ctk_glyph("heart", 13, "#ffffff"), compound="left", corner_radius=9,
+                      fg_color=theme.ACCENT, hover_color=theme.ACCENT_HOVER, text_color="#ffffff",
+                      command=self.open_donate).pack(fill="x", pady=(10, 0))
         ctk.CTkLabel(foot, text=f"v{__version__}", font=theme.font(10), text_color=theme.FAINT).pack(anchor="w", pady=(8, 0))
 
     def _side_btn(self, parent, text, cmd, primary=False):
@@ -384,6 +399,12 @@ class App(ctk.CTk):
     # -------------------------------------------------------------- main
     def _build_main(self):
         wrap = ctk.CTkFrame(self, fg_color="transparent"); wrap.pack(side="left", fill="both", expand=True)
+        self._wrap = wrap
+        # Fondo con degradado suave (decorativo) detras de todo el contenido.
+        self._bg = ctk.CTkLabel(wrap, text="")
+        self._bg.place(x=0, y=0, relwidth=1, relheight=1)
+        self._bg_size = (0, 0)
+        wrap.bind("<Configure>", self._update_bg)
 
         self.banner = ctk.CTkFrame(wrap, fg_color=theme.ACCENT_SOFT, corner_radius=0, height=0)
         # (se muestra si hay actualizacion)
@@ -391,7 +412,11 @@ class App(ctk.CTk):
         bar = ctk.CTkFrame(wrap, fg_color="transparent"); bar.pack(fill="x", padx=28, pady=(20, 6))
         self._topbar = bar
         left = ctk.CTkFrame(bar, fg_color="transparent"); left.pack(side="left", anchor="w")
-        ctk.CTkLabel(left, text=tr("Mis clones"), font=theme.font(23, "bold"), text_color=theme.TEXT).pack(anchor="w")
+        ctk.CTkLabel(left, text=tr("Mis clones"), font=theme.font(24, "bold"), text_color=theme.TEXT).pack(anchor="w")
+        underline = graphics.gradient_image(58, 4, theme.ACCENT, theme.ACCENT2, vertical=False)
+        if underline:
+            self._underline = underline
+            ctk.CTkLabel(left, text="", image=underline).pack(anchor="w", pady=(3, 2))
         self.subtitle = ctk.CTkLabel(left, text="", font=theme.font(12), text_color=theme.MUTED)
         self.subtitle.pack(anchor="w", pady=(1, 0))
         right = ctk.CTkFrame(bar, fg_color="transparent"); right.pack(side="right", anchor="e")
@@ -474,7 +499,7 @@ class App(ctk.CTk):
             except OSError:
                 pil = None
         if pil is None:
-            pil = icons.make_avatar(clone.name, clone.accent, 64)
+            pil = graphics.avatar(clone.name, clone.accent, 64) or icons.make_avatar(clone.name, clone.accent, 64)
         img = ctk.CTkImage(light_image=pil, dark_image=pil, size=(size, size))
         self._img_cache[key] = img
         return img
@@ -523,22 +548,29 @@ class App(ctk.CTk):
 
     # -------------------------------------------------------------- refresco
     def refresh(self):
-        for card in self.cards:
-            card.destroy()
-        self.cards.clear()
-        clones = self._filtered()
-        for clone in clones:
-            self.cards.append(CloneCard(self.grid_frame, self, clone, self.view))
+        for cell in getattr(self, "cells", []):
+            cell.destroy()
+        self.cards = []
+        self.cells = []
+        for clone in self._filtered():
+            if self.view == "list":
+                card = CloneCard(self.grid_frame, self, clone, "list")
+                self.cards.append(card); self.cells.append(card)
+            else:
+                cell = ctk.CTkFrame(self.grid_frame, fg_color="transparent")
+                cell.grid_propagate(False); cell.pack_propagate(False)
+                shadow = ctk.CTkLabel(cell, text=""); shadow.place(x=0, y=0)
+                card = CloneCard(cell, self, clone, self.view)
+                cell._card = card; cell._shadow = shadow; cell._clone = clone
+                self.cards.append(card); self.cells.append(cell)
         has_any = bool([c for c in self.manager.clones if self.show_archived or not c.archived])
         if not has_any:
             self.grid_frame.pack_forget(); self.empty.pack(fill="both", expand=True)
         else:
             self.empty.pack_forget()
             self.grid_frame.pack(fill="both", expand=True, padx=18, pady=(4, 16))
-        tags = [tr("Todas")] + self._all_tags()
-        self.tag_menu.configure(values=tags)
-        groups = [tr("Todos")] + self.manager.all_groups()
-        self.group_menu.configure(values=groups)
+        self.tag_menu.configure(values=[tr("Todas")] + self._all_tags())
+        self.group_menu.configure(values=[tr("Todos")] + self.manager.all_groups())
         self._update_counts()
         for c in self.cards:
             c.refresh_running()
@@ -547,42 +579,76 @@ class App(ctk.CTk):
         if self.tray.icon:
             self.tray.refresh()
 
+    @staticmethod
+    def _cell_clone(cell):
+        return getattr(cell, "clone", None) or getattr(cell, "_clone", None)
+
     def _relayout(self):
         for h in getattr(self, "_group_headers", []):
             h.destroy()
         self._group_headers = []
-        if not self.cards:
+        if not getattr(self, "cells", None):
             return
         width = self.grid_frame.winfo_width()
-        cw = {"grid": GRID_W, "list": 99999, "icons": ICON_W}[self.view]
-        cols = 1 if self.view == "list" else max(1, min(6, width // (cw + 16)))
-        for card in self.cards:
-            card.grid_forget()
+        m = 9
+        if self.view == "grid":
+            cellw, cellh = GRID_W + 2 * m, GRID_H + 2 * m
+        elif self.view == "icons":
+            cellw, cellh = ICON_W + 2 * m, ICON_H + 2 * m
+        else:
+            cellw = cellh = 99999
+        cols = 1 if self.view == "list" else max(1, min(6, width // (cellw + 6)))
+        for cell in self.cells:
+            cell.grid_forget()
         for i in range(8):
             self.grid_frame.grid_columnconfigure(i, weight=1 if i < cols else 0)
-        sticky = "ew" if self.view == "list" else "nsew"
+        # sombra (segun tema)
+        shadow_img = None
+        if self.view != "list":
+            sc, sa, sb = ("#8b98b4", 60, 9) if theme.MODE == "light" else ("#000000", 130, 10)
+            shadow_img = graphics.card_shadow(cellw, cellh, color=sc, alpha=sa, blur=sb)
         grouped = self._has_multiple_groups()
         row = col = 0
-        cur_group = object()
-        for card in self.cards:
-            g = card.clone.group or ""
-            if grouped and g != cur_group:
+        cur = object()
+        for cell in self.cells:
+            g = (self._cell_clone(cell).group or "") if self._cell_clone(cell) else ""
+            if grouped and g != cur:
                 if col != 0:
                     row += 1; col = 0
                 header = ctk.CTkLabel(self.grid_frame, text=(g or tr("Sin grupo")).upper(),
                                       font=theme.font(11, "bold"), text_color=theme.FAINT, anchor="w")
-                header.grid(row=row, column=0, columnspan=max(cols, 1), sticky="w", padx=10, pady=(10, 2))
+                header.grid(row=row, column=0, columnspan=max(cols, 1), sticky="w", padx=12, pady=(12, 2))
                 self._group_headers.append(header)
                 row += 1
-                cur_group = g
-            card.grid(row=row, column=col, padx=8, pady=7, sticky=sticky)
+                cur = g
+            if self.view == "list":
+                cell.grid(row=row, column=col, padx=8, pady=6, sticky="ew")
+            else:
+                cell.configure(width=cellw, height=cellh)
+                if shadow_img is not None:
+                    cell._shadow.configure(image=shadow_img); cell._shadow.place(x=0, y=0)
+                cell._card.place(x=m, y=m - 2)
+                cell.grid(row=row, column=col, padx=0, pady=0, sticky="n")
             col += 1
             if col >= cols:
                 col = 0; row += 1
 
     def _has_multiple_groups(self):
-        gs = {c.clone.group or "" for c in self.cards}
+        gs = {(self._cell_clone(c).group or "") for c in self.cells if self._cell_clone(c)}
         return len(gs) > 1
+
+    def _update_bg(self, _e=None):
+        if not hasattr(self, "_bg"):
+            return
+        w = max(1, self._wrap.winfo_width())
+        h = max(1, self._wrap.winfo_height())
+        if abs(w - self._bg_size[0]) < 24 and abs(h - self._bg_size[1]) < 24:
+            return
+        self._bg_size = (w, h)
+        img = graphics.gradient_image(w, h, theme.BG, theme.BG2, diag=True)
+        if img:
+            self._bg_img = img
+            self._bg.configure(image=img)
 
     def _poll(self):
         self.manager.reconcile_usage()
@@ -1202,6 +1268,9 @@ class App(ctk.CTk):
             webbrowser.open(url)
         except Exception:
             pass
+
+    def open_donate(self):
+        self._open_url("https://github.com/sponsors/EazyHood")
 
     # -------------------------------------------------------------- tray/cierre
     def show_from_tray(self):
