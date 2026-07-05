@@ -1,0 +1,14 @@
+{
+  "_comment": "Recetas de compatibilidad aportadas por la comunidad. Copia este formato en data/recipes.json (junto a tus datos) o mandalo por PR a appcloner/assets/recipes/. 'matches' = nombre del .exe SIN extension ni ruta, en minusculas. {DIR} en flags = carpeta de perfil del clon. Las apps ya integradas tienen prioridad sobre las recetas.",
+  "recipes": [
+    {
+      "key": "ejemplo_navegador",
+      "name": "Ejemplo (navegador Chromium)",
+      "matches": ["mi_navegador"],
+      "extra_args": ["--user-data-dir={DIR}"],
+      "env_redirect": [],
+      "reliability": "alta",
+      "note": "Plantilla de ejemplo. Cambia 'matches' por el nombre de tu .exe."
+    }
+  ]
+}
