@@ -5,13 +5,11 @@ import json
 import os
 import shutil
 import uuid
-from dataclasses import dataclass, field, asdict
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import paths
-from . import strategies
-
+from . import paths, strategies
 
 # Paleta de acentos para la identidad de cada clon (se asigna al crear).
 ACCENTS = [
@@ -44,6 +42,26 @@ class Clone:
     position: int = 0                 # orden manual
     created_at: str = ""
     last_opened: str | None = None
+    # --- v3: extras por area de mejora ---
+    group: str = ""                   # grupo de organizacion (21)
+    archived: bool = False            # archivado sin borrar (21)
+    launch_mode: str = "normal"       # normal | sandbox | account (1)
+    sandbox_box: str = "DefaultBox"   # caja de Sandboxie (1)
+    run_account: str = ""             # cuenta de Windows para runas (1)
+    proxy: str = ""                   # proxy por clon, navegadores (19)
+    user_agent: str = ""              # user-agent por clon, navegadores (19)
+    remember_window: bool = False     # recordar posicion/tamano de ventana (18)
+    window_bounds: str = ""           # "WxH+X+Y" recordado (18)
+    monitor: int = -1                 # abrir en este monitor (18)
+    locked: bool = False              # requiere PIN para abrir (10)
+    encrypted: bool = False           # perfil cifrado con EFS (10)
+    ephemeral: bool = False           # clon invitado: borra sesion al cerrar (10)
+    on_close: str = ""                # accion al cerrar: "" | wipe_cache | wipe_session (6)
+    disk_limit_mb: int = 0            # aviso al superar este tamano (11)
+    total_seconds: int = 0            # tiempo de uso acumulado (17)
+    template: str = ""                # plantilla de la que deriva (20)
+    last_size_mb: float = -1.0        # tamano en disco cacheado (8)
+    launched_at: str = ""             # marca de inicio de la sesion actual (17)
 
     @staticmethod
     def new(name: str, target: str, args: str = "", accent: str | None = None,
@@ -99,15 +117,10 @@ class CloneStore:
 
     def load(self) -> None:
         f = paths.clones_file()
-        if not f.exists():
-            self.clones = []
-            return
-        try:
-            raw = json.loads(f.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
-            self.clones = []
-            return
+        raw = self._read(f) or self._read(f.with_suffix(".bak"))
         self.clones = []
+        if not raw:
+            return
         for item in raw.get("clones", []):
             if not isinstance(item, dict):
                 continue
@@ -117,11 +130,27 @@ class CloneStore:
             except TypeError:
                 continue
 
+    @staticmethod
+    def _read(path):
+        try:
+            if path.exists():
+                return json.loads(path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            return None
+        return None
+
     def save(self) -> None:
         data = {"version": 1, "clones": [asdict(c) for c in self.clones]}
-        tmp = paths.clones_file().with_suffix(".tmp")
+        target = paths.clones_file()
+        # copia de respaldo del archivo bueno anterior (recuperacion)
+        try:
+            if target.exists():
+                shutil.copy2(target, target.with_suffix(".bak"))
+        except OSError:
+            pass
+        tmp = target.with_suffix(".tmp")
         tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-        tmp.replace(paths.clones_file())
+        tmp.replace(target)
 
     # --- operaciones ---
     def add(self, clone: Clone) -> Clone:
@@ -191,14 +220,21 @@ class CloneStore:
         if delete_data:
             self.wipe_profile(clone_id)
 
+    # campos que NO se copian al duplicar (son de la instancia concreta).
+    _RUNTIME_FIELDS = ("id", "shortcut_path", "start_menu_path", "startup_path",
+                       "last_pid", "usage_count", "position", "last_opened",
+                       "total_seconds", "last_size_mb", "launched_at",
+                       "window_bounds", "encrypted")
+
     def duplicate(self, clone_id: str) -> Clone | None:
         src = self.get(clone_id)
         if not src:
             return None
-        copy = Clone.new(f"{src.name} (copia)", src.target, src.args, src.accent,
-                         full_sandbox=src.full_sandbox,
-                         desktop_shortcut=src.desktop_shortcut)
-        copy.icon = src.icon
+        data = {k: v for k, v in asdict(src).items()
+                if k not in self._RUNTIME_FIELDS and k != "name"}
+        copy = Clone(id=uuid.uuid4().hex[:12], **data)
+        copy.name = f"{src.name} (copia)"
+        copy.created_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         return self.add(copy)
 
     def wipe_profile(self, clone_id: str) -> None:

@@ -264,6 +264,14 @@ def resolve(target: str) -> Strategy:
     for strat in NAMED:
         if base in strat.matches:
             return strat
+    # recetas aportadas por la comunidad (data/recipes.json)
+    try:
+        from . import recipes
+        for strat in recipes.user_strategies():
+            if base in strat.matches:
+                return strat
+    except Exception:
+        pass
     if _is_electron(target):
         return ELECTRON_GENERIC
     return GENERIC

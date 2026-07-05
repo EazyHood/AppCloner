@@ -81,10 +81,7 @@ def create_in_start_menu(clone: Clone) -> Path:
 
 
 def create_in_startup(clone: Clone) -> Path:
-    folder = _startup_dir()
-    folder.mkdir(parents=True, exist_ok=True)
-    safe = "".join(c for c in clone.name if c not in '<>:"/\\|?*').strip() or clone.id
-    return create_shortcut(clone, folder)
+    return create_shortcut(clone, _startup_dir())
 
 
 def remove(path: str | Path | None) -> None:

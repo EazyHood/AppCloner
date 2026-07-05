@@ -22,7 +22,6 @@ from pathlib import Path
 
 from .model import Clone
 
-
 if sys.platform == "win32":
     _CREATE_FLAGS = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
 else:
@@ -145,9 +144,28 @@ def build_command(clone: Clone, target: str | None = None) -> list[str]:
     cmd = [exe]
     for tmpl in clone.strategy.extra_args:
         cmd.append(tmpl.replace("{DIR}", str(dirs["profile"])))
+    cmd.extend(_network_args(clone))
     if clone.args.strip():
         cmd.extend(_split_args(clone.args))
     return cmd
+
+
+def _network_args(clone: Clone) -> list[str]:
+    """Flags de proxy / user-agent por clon, para navegadores (19)."""
+    key = clone.strategy.key
+    proxy = (getattr(clone, "proxy", "") or "").strip()
+    ua = (getattr(clone, "user_agent", "") or "").strip()
+    out: list[str] = []
+    if key in ("chromium", "opera", "electron", "discord", "signal", "slack",
+               "teams", "whatsapp", "claude"):
+        if proxy:
+            out.append(f"--proxy-server={proxy}")
+        if ua:
+            out.append(f"--user-agent={ua}")
+    elif key == "firefox":
+        # Firefox no toma proxy/UA por linea de comandos; se avisa en la UI.
+        pass
+    return out
 
 
 def launch(clone: Clone, full_sandbox: bool | None = None) -> subprocess.Popen:
@@ -170,6 +188,15 @@ def launch(clone: Clone, full_sandbox: bool | None = None) -> subprocess.Popen:
     cmd = build_command(clone, target)
     env = build_environment(clone, full_sandbox=full_sandbox)
     workdir = str(Path(target).parent)
+
+    mode = getattr(clone, "launch_mode", "normal")
+    if mode == "sandbox":
+        from . import sandbox
+        if not sandbox.is_available():
+            raise LaunchError(tr("Sandboxie no esta instalado. Instala Sandboxie-Plus "
+                                 "(gratis) o cambia el modo de aislamiento del clon."))
+        cmd = sandbox.wrap_command(getattr(clone, "sandbox_box", "DefaultBox"), cmd)
+
     try:
         proc = subprocess.Popen(cmd, env=env, cwd=workdir,
                                 creationflags=_CREATE_FLAGS, close_fds=True)
@@ -178,6 +205,27 @@ def launch(clone: Clone, full_sandbox: bool | None = None) -> subprocess.Popen:
     clone.last_opened = datetime.now(timezone.utc).isoformat(timespec="seconds")
     clone.last_pid = proc.pid
     return proc
+
+
+def launch_as_account(clone: Clone, account: str, password: str) -> int:
+    """Lanza el clon bajo otra cuenta de Windows. Devuelve el PID."""
+    from . import accounts
+    from .i18n import tr
+    target = resolve_target(clone.target)
+    if not target or not Path(target).exists():
+        raise LaunchError(tr("No se encuentra el ejecutable de la app:\n{target}\n\n"
+                             "Puede que la app se haya movido o desinstalado. Usa "
+                             "'Editar' o 'Reubicar app' para elegir el .exe de nuevo.").format(
+                                 target=clone.target))
+    cmd = build_command(clone, target)
+    env = build_environment(clone)
+    try:
+        pid = accounts.launch_as(account, password, cmd, str(Path(target).parent), env)
+    except OSError as exc:
+        raise LaunchError(str(exc)) from exc
+    clone.last_opened = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    clone.last_pid = pid
+    return pid
 
 
 def describe_launch(clone: Clone) -> str:

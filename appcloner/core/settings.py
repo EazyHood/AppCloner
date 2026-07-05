@@ -6,10 +6,21 @@ import json
 from . import paths
 
 _DEFAULTS = {
-    "theme": "light",     # light | dark | system
-    "view": "grid",       # grid | list
-    "sort": "manual",     # manual | name | recent | used
-    "language": "system", # es | en | zh | pt | fr | de | system
+    "theme": "light",        # light | dark | system
+    "view": "grid",          # grid | list | icons
+    "sort": "manual",        # manual | name | recent | used
+    "language": "system",    # es | en | zh | pt | fr | de | system
+    "ui_scale": 1.0,         # 0.8 .. 1.5 (accesibilidad)
+    "high_contrast": False,  # tema de alto contraste (accesibilidad)
+    "reduce_motion": False,  # sin animaciones (accesibilidad)
+    "accent_from_windows": False,  # usar el color de acento de Windows
+    "trash_days": 30,        # retencion de la papelera
+    "confirm_delete": True,  # pedir confirmacion al eliminar
+    "check_updates": True,   # comprobar actualizaciones al arrancar
+    "minimize_to_tray": False,  # cerrar la ventana -> a la bandeja
+    "notifications": True,   # notificaciones nativas de Windows
+    "first_run_done": False, # ya se mostro el asistente de bienvenida
+    "context_menu": False,   # entrada 'Clonar con AppCloner' en el Explorador
 }
 
 

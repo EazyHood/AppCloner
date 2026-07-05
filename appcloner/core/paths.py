@@ -82,6 +82,16 @@ def profile_path(clone_id: str) -> Path:
     return profiles_dir() / clone_id
 
 
+def self_launcher() -> tuple[str, list, str]:
+    """(exe, args_base, workdir) para relanzar AppCloner (frozen o desde fuente)."""
+    if getattr(sys, "frozen", False):
+        exe = sys.executable
+        return exe, [], str(Path(exe).parent)
+    pyw = Path(sys.executable).with_name("pythonw.exe")
+    exe = str(pyw if pyw.exists() else sys.executable)
+    return exe, ["-m", "appcloner"], str(_project_root())
+
+
 def resource(rel: str) -> str:
     """Ruta a un recurso empaquetado (assets), tanto en fuente como en .exe.
 
