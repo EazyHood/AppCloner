@@ -42,6 +42,20 @@ DARK = {
     "shadow": "#101215",
 }
 
+# Alto contraste (accesibilidad): negro puro, texto blanco, bordes marcados.
+HIGH_CONTRAST = {
+    "bg": "#000000", "sidebar": "#000000", "topbar": "#000000",
+    "card": "#000000", "card_hover": "#1a1a1a", "input": "#000000",
+    "input_border": "#ffffff", "stroke": "#ffffff", "stroke_soft": "#c8c8c8",
+    "text": "#ffffff", "muted": "#f0f000", "faint": "#c8c8c8",
+    "accent": "#ffff00", "accent_hover": "#e6e600", "accent_soft": "#333300",
+    "on_accent": "#000000",
+    "green": "#00ff5f", "green_soft": "#003315",
+    "amber": "#ffb000", "amber_soft": "#332400",
+    "red": "#ff5050", "red_hover": "#ff3030", "red_soft": "#330f0f",
+    "shadow": "#000000",
+}
+
 # Atributos exportados (se rellenan en apply()).
 BG = SIDEBAR = TOPBAR = CARD = CARD_HOVER = INPUT = INPUT_BORDER = ""
 STROKE = STROKE_SOFT = TEXT = MUTED = FAINT = ACCENT = ACCENT_HOVER = ""
@@ -50,14 +64,22 @@ RED = RED_HOVER = RED_SOFT = SHADOW = ""
 MODE = "light"
 
 
-def apply(mode: str) -> str:
-    """Aplica la paleta 'light' u 'oscura' y devuelve el modo efectivo."""
+def apply(mode: str, high_contrast: bool = False, accent: str | None = None) -> str:
+    """Aplica la paleta y devuelve el modo efectivo.
+
+    high_contrast fuerza la paleta accesible; `accent` (hex) sustituye el color
+    de acento (p. ej. el de Windows) si se pasa.
+    """
     global MODE
     global BG, SIDEBAR, TOPBAR, CARD, CARD_HOVER, INPUT, INPUT_BORDER, STROKE, STROKE_SOFT
     global TEXT, MUTED, FAINT, ACCENT, ACCENT_HOVER, ACCENT_SOFT, ON_ACCENT
     global GREEN, GREEN_SOFT, AMBER, AMBER_SOFT, RED, RED_HOVER, RED_SOFT, SHADOW
-    MODE = "dark" if mode == "dark" else "light"
-    p = DARK if MODE == "dark" else LIGHT
+    if high_contrast:
+        MODE = "dark"
+        p = HIGH_CONTRAST
+    else:
+        MODE = "dark" if mode == "dark" else "light"
+        p = DARK if MODE == "dark" else LIGHT
     BG, SIDEBAR, TOPBAR = p["bg"], p["sidebar"], p["topbar"]
     CARD, CARD_HOVER, INPUT = p["card"], p["card_hover"], p["input"]
     INPUT_BORDER, STROKE, STROKE_SOFT = p["input_border"], p["stroke"], p["stroke_soft"]
@@ -68,7 +90,20 @@ def apply(mode: str) -> str:
     AMBER, AMBER_SOFT = p["amber"], p["amber_soft"]
     RED, RED_HOVER, RED_SOFT = p["red"], p["red_hover"], p["red_soft"]
     SHADOW = p["shadow"]
+    if accent and not high_contrast:
+        ACCENT = accent
+        ACCENT_HOVER = _darken(accent, 0.12)
     return MODE
+
+
+def _darken(hex_color: str, amount: float) -> str:
+    try:
+        h = hex_color.lstrip("#")
+        r, g, b = (int(h[i:i + 2], 16) for i in (0, 2, 4))
+        r, g, b = (int(c * (1 - amount)) for c in (r, g, b))
+        return f"#{r:02x}{g:02x}{b:02x}"
+    except (ValueError, IndexError):
+        return hex_color
 
 
 def reliability_colors(reliability: str) -> tuple[str, str]:

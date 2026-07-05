@@ -1,4 +1,4 @@
-"""Ventana principal de AppCloner (interfaz profesional, claro/oscuro, 6 idiomas)."""
+"""Ventana principal de AppCloner (interfaz completa, 6 idiomas, muchas funciones)."""
 from __future__ import annotations
 
 import os
@@ -13,23 +13,45 @@ import customtkinter as ctk
 from PIL import Image
 
 from .. import __version__
-from ..core import icons, paths, i18n
+from ..core import i18n, icons, paths, schedule, security, updates, winextra
 from ..core.i18n import tr
 from ..core.launcher import LaunchError
 from ..core.manager import Manager
 from ..core.model import Clone
 from ..core.settings import Settings, resolve_theme
 from . import theme
-from .dialogs import (CloneDialog, AppPickerDialog, BulkDialog, DetailsDialog,
-                      AboutDialog, BusyDialog, ask, alert)
+from .dialogs import (
+    AboutDialog,
+    AppPickerDialog,
+    BulkDialog,
+    BusyDialog,
+    CloneDialog,
+    DetailsDialog,
+    Tooltip,
+    alert,
+    ask,
+    prompt,
+)
+from .dialogs2 import (
+    HelpDialog,
+    LogDialog,
+    PreferencesDialog,
+    ProfilesDialog,
+    TemplatesDialog,
+    TrashDialog,
+    WizardDialog,
+)
+from .tray import Tray
 
 GRID_W = 340
 GRID_H = 152
+ICON_W = 150
+ICON_H = 128
 
 
 class CloneCard(ctk.CTkFrame):
     def __init__(self, master, app: "App", clone: Clone, view: str = "grid"):
-        h = GRID_H if view == "grid" else 64
+        h = {"grid": GRID_H, "list": 64, "icons": ICON_H}[view]
         super().__init__(master, fg_color=theme.CARD, corner_radius=12, height=h,
                          border_width=1, border_color=theme.STROKE)
         self.app = app
@@ -37,134 +59,135 @@ class CloneCard(ctk.CTkFrame):
         self.view = view
         self.grid_propagate(False)
         self.pack_propagate(False)
-
         rail = ctk.CTkFrame(self, fg_color=clone.accent, width=5, corner_radius=0)
-        rail.pack(side="left", fill="y", padx=(0, 0))
-
-        if view == "grid":
-            self._build_grid()
-        else:
-            self._build_list()
-
-        for w in self._hover_widgets():
-            w.bind("<Enter>", self._hover_on)
-            w.bind("<Leave>", self._hover_off)
+        if view != "icons":
+            rail.pack(side="left", fill="y")
+        {"grid": self._build_grid, "list": self._build_list,
+         "icons": self._build_icons}[view]()
+        for w in [self, getattr(self, "_content", self)]:
+            w.bind("<Enter>", self._hover_on); w.bind("<Leave>", self._hover_off)
             w.bind("<Button-3>", self._menu)
             w.bind("<Double-Button-1>", lambda _e: self._open())
+            w.bind("<Control-Button-1>", self._toggle_select)
+        self._apply_selection()
 
-    # -------------------------------------------------------------- layouts
     def _build_grid(self):
         content = ctk.CTkFrame(self, fg_color="transparent")
         content.pack(side="left", fill="both", expand=True, padx=14, pady=12)
         self._content = content
-
-        top = ctk.CTkFrame(content, fg_color="transparent")
-        top.pack(fill="x")
-        self.icon_lbl = ctk.CTkLabel(top, text="", image=self.app.image_for(self.clone, 42))
-        self.icon_lbl.pack(side="left")
-        info = ctk.CTkFrame(top, fg_color="transparent")
-        info.pack(side="left", fill="x", expand=True, padx=(12, 0))
-        namerow = ctk.CTkFrame(info, fg_color="transparent")
-        namerow.pack(fill="x")
-        ctk.CTkLabel(namerow, text=self._trim(self.clone.name, 22), font=theme.font(15, "bold"),
-                     text_color=theme.TEXT, anchor="w").pack(side="left")
+        top = ctk.CTkFrame(content, fg_color="transparent"); top.pack(fill="x")
+        ctk.CTkLabel(top, text="", image=self.app.image_for(self.clone, 42)).pack(side="left")
+        info = ctk.CTkFrame(top, fg_color="transparent"); info.pack(side="left", fill="x", expand=True, padx=(12, 0))
+        ctk.CTkLabel(info, text=self._trim(self.clone.name, 22), font=theme.font(15, "bold"),
+                     text_color=theme.TEXT, anchor="w").pack(fill="x")
         self.star = ctk.CTkButton(top, text="★" if self.clone.favorite else "☆", width=26, height=26,
                                   fg_color="transparent", hover_color=theme.CARD_HOVER,
                                   text_color=theme.AMBER if self.clone.favorite else theme.FAINT,
                                   font=theme.font(15), command=self._toggle_fav)
         self.star.pack(side="right")
-        sub = f"{self.clone.target_name}  ·  {tr(self.clone.strategy.name)}"
-        ctk.CTkLabel(info, text=self._trim(sub, 34),
+        ctk.CTkLabel(info, text=self._trim(f"{self.clone.target_name}  ·  {tr(self.clone.strategy.name)}", 34),
                      font=theme.font(11), text_color=theme.MUTED, anchor="w").pack(fill="x")
-
-        pills = ctk.CTkFrame(content, fg_color="transparent")
-        pills.pack(fill="x", pady=(8, 0))
+        pills = ctk.CTkFrame(content, fg_color="transparent"); pills.pack(fill="x", pady=(8, 0))
         fg, bg = theme.reliability_colors(self.clone.strategy.reliability)
         self._pill(pills, tr(self.clone.strategy.reliability.capitalize()), fg, bg).pack(side="left")
         self.status_pill = self._pill(pills, tr("En ejecucion"), theme.GREEN, theme.GREEN_SOFT)
+        self._mode_pill(pills)
         if not self.clone.exists:
             self._pill(pills, tr("app no encontrada"), theme.RED, theme.RED_SOFT).pack(side="left", padx=(6, 0))
-
-        bottom = ctk.CTkFrame(content, fg_color="transparent")
-        bottom.pack(side="bottom", fill="x", pady=(8, 0))
-        self.open_btn = ctk.CTkButton(bottom, text=tr("Abrir"), width=104, height=32,
-                                      font=theme.font(13, "bold"), fg_color=theme.ACCENT,
-                                      hover_color=theme.ACCENT_HOVER, text_color=theme.ON_ACCENT,
-                                      command=self._open)
+        bottom = ctk.CTkFrame(content, fg_color="transparent"); bottom.pack(side="bottom", fill="x", pady=(8, 0))
+        self.open_btn = ctk.CTkButton(bottom, text=tr("Abrir"), width=104, height=32, font=theme.font(13, "bold"),
+                                      fg_color=theme.ACCENT, hover_color=theme.ACCENT_HOVER,
+                                      text_color=theme.ON_ACCENT, command=self._open)
         self.open_btn.pack(side="left")
-        self.stop_btn = ctk.CTkButton(bottom, text=tr("Detener"), width=76, height=32,
-                                      font=theme.font(12), fg_color="transparent",
-                                      hover_color=theme.RED_SOFT, text_color=theme.RED,
+        self.stop_btn = ctk.CTkButton(bottom, text=tr("Detener"), width=76, height=32, font=theme.font(12),
+                                      fg_color="transparent", hover_color=theme.RED_SOFT, text_color=theme.RED,
                                       border_width=1, border_color=theme.STROKE, command=self._stop)
-        ctk.CTkButton(bottom, text="⋯", width=34, height=32, fg_color=theme.INPUT,
-                      hover_color=theme.CARD_HOVER, text_color=theme.TEXT, font=theme.font(15, "bold"),
-                      command=self._menu).pack(side="right")
+        ctk.CTkButton(bottom, text="⋯", width=34, height=32, fg_color=theme.INPUT, hover_color=theme.CARD_HOVER,
+                      text_color=theme.TEXT, font=theme.font(15, "bold"), command=self._menu).pack(side="right")
 
     def _build_list(self):
         content = ctk.CTkFrame(self, fg_color="transparent")
         content.pack(side="left", fill="both", expand=True, padx=12, pady=8)
         self._content = content
-        self.icon_lbl = ctk.CTkLabel(content, text="", image=self.app.image_for(self.clone, 30))
-        self.icon_lbl.pack(side="left")
-        info = ctk.CTkFrame(content, fg_color="transparent")
-        info.pack(side="left", fill="x", expand=True, padx=(12, 0))
+        ctk.CTkLabel(content, text="", image=self.app.image_for(self.clone, 30)).pack(side="left")
+        info = ctk.CTkFrame(content, fg_color="transparent"); info.pack(side="left", fill="x", expand=True, padx=(12, 0))
         ctk.CTkLabel(info, text=self._trim(self.clone.name, 40), font=theme.font(14, "bold"),
                      text_color=theme.TEXT, anchor="w").pack(fill="x")
-        sub = f"{self.clone.target_name}  ·  {tr(self.clone.strategy.name)}"
-        ctk.CTkLabel(info, text=self._trim(sub, 52),
+        ctk.CTkLabel(info, text=self._trim(f"{self.clone.target_name}  ·  {tr(self.clone.strategy.name)}", 52),
                      font=theme.font(11), text_color=theme.MUTED, anchor="w").pack(fill="x")
-        ctk.CTkButton(content, text="⋯", width=34, height=32, fg_color=theme.INPUT,
-                      hover_color=theme.CARD_HOVER, text_color=theme.TEXT, font=theme.font(15, "bold"),
-                      command=self._menu).pack(side="right", padx=(8, 0))
-        self.open_btn = ctk.CTkButton(content, text=tr("Abrir"), width=90, height=32,
-                                      font=theme.font(13, "bold"), fg_color=theme.ACCENT,
-                                      hover_color=theme.ACCENT_HOVER, text_color=theme.ON_ACCENT,
-                                      command=self._open)
+        ctk.CTkButton(content, text="⋯", width=34, height=32, fg_color=theme.INPUT, hover_color=theme.CARD_HOVER,
+                      text_color=theme.TEXT, font=theme.font(15, "bold"), command=self._menu).pack(side="right", padx=(8, 0))
+        self.open_btn = ctk.CTkButton(content, text=tr("Abrir"), width=90, height=32, font=theme.font(13, "bold"),
+                                      fg_color=theme.ACCENT, hover_color=theme.ACCENT_HOVER,
+                                      text_color=theme.ON_ACCENT, command=self._open)
         self.open_btn.pack(side="right")
-        self.stop_btn = ctk.CTkButton(content, text=tr("Detener"), width=76, height=32,
-                                      font=theme.font(12), fg_color="transparent",
-                                      hover_color=theme.RED_SOFT, text_color=theme.RED,
+        self.stop_btn = ctk.CTkButton(content, text=tr("Detener"), width=76, height=32, font=theme.font(12),
+                                      fg_color="transparent", hover_color=theme.RED_SOFT, text_color=theme.RED,
                                       border_width=1, border_color=theme.STROKE, command=self._stop)
         self.status_pill = self._pill(content, tr("En ejecucion"), theme.GREEN, theme.GREEN_SOFT)
         self.star = None
 
-    def _hover_widgets(self):
-        widgets = [self, self._content]
-        return widgets
+    def _build_icons(self):
+        content = ctk.CTkFrame(self, fg_color="transparent")
+        content.pack(fill="both", expand=True, padx=8, pady=10)
+        self._content = content
+        ctk.CTkLabel(content, text="", image=self.app.image_for(self.clone, 48)).pack(pady=(4, 6))
+        ctk.CTkLabel(content, text=self._trim(self.clone.name, 16), font=theme.font(12, "bold"),
+                     text_color=theme.TEXT, wraplength=130).pack()
+        self.status_pill = self._pill(content, tr("En ejecucion"), theme.GREEN, theme.GREEN_SOFT)
+        self.open_btn = self.stop_btn = None
+        self.star = None
+        content.bind("<Button-1>", lambda _e: self._open())
+
+    def _mode_pill(self, parent):
+        mode = getattr(self.clone, "launch_mode", "normal")
+        label = {"sandbox": "Sandboxie", "account": tr("Cuenta")}.get(mode)
+        if label:
+            self._pill(parent, label, theme.ACCENT, theme.ACCENT_SOFT).pack(side="left", padx=(6, 0))
+        if self.clone.locked:
+            self._pill(parent, "🔒", theme.MUTED, theme.STROKE_SOFT).pack(side="left", padx=(6, 0))
 
     def _pill(self, parent, text, fg, bg):
         return ctk.CTkLabel(parent, text=f" {text} ", font=theme.font(10, "bold"),
                             text_color=fg, fg_color=bg, corner_radius=8, height=20)
 
     @staticmethod
-    def _trim(text, n):
-        return text if len(text) <= n else text[:n - 1].rstrip() + "…"
+    def _trim(t, n):
+        return t if len(t) <= n else t[:n - 1].rstrip() + "…"
 
-    # -------------------------------------------------------------- estado
     def refresh_running(self):
         running = self.app.manager.is_running(self.clone.id)
-        if self.view == "grid":
-            if running:
-                self.status_pill.pack(side="left", padx=(6, 0))
-                self.stop_btn.pack(side="left", padx=(8, 0))
-            else:
-                self.status_pill.pack_forget()
-                self.stop_btn.pack_forget()
+        if not hasattr(self, "status_pill"):
+            return
+        side = "left" if self.view == "grid" else ("top" if self.view == "icons" else "right")
+        if running:
+            self.status_pill.pack(side=side, padx=(6, 0) if self.view != "icons" else 0,
+                                  pady=(4, 0) if self.view == "icons" else 0)
+            if self.stop_btn:
+                self.stop_btn.pack(side="left" if self.view == "grid" else "right", padx=(8, 0))
         else:
-            if running:
-                self.status_pill.pack(side="right", padx=(8, 0))
-                self.stop_btn.pack(side="right", padx=(8, 0))
-            else:
-                self.status_pill.pack_forget()
+            self.status_pill.pack_forget()
+            if self.stop_btn:
                 self.stop_btn.pack_forget()
+
+    def _apply_selection(self):
+        if self.clone.id in self.app.selected:
+            self.configure(border_color=theme.ACCENT, border_width=2)
+        else:
+            self.configure(border_color=theme.STROKE, border_width=1)
 
     def _hover_on(self, _e=None):
-        self.configure(fg_color=theme.CARD_HOVER, border_color=self.clone.accent)
+        if self.clone.id not in self.app.selected:
+            self.configure(fg_color=theme.CARD_HOVER, border_color=self.clone.accent)
 
     def _hover_off(self, _e=None):
-        self.configure(fg_color=theme.CARD, border_color=theme.STROKE)
+        self.configure(fg_color=theme.CARD)
+        self._apply_selection()
 
-    # -------------------------------------------------------------- acciones
+    def _toggle_select(self, _e=None):
+        self.app.toggle_selection(self.clone.id)
+        return "break"
+
     def _open(self):
         self.app.launch_clone(self.clone)
 
@@ -175,82 +198,67 @@ class CloneCard(ctk.CTkFrame):
         self.app.toggle_favorite(self.clone)
 
     def _open_folder(self):
-        d = self.clone.profile_dir
-        d.mkdir(parents=True, exist_ok=True)
+        d = self.clone.profile_dir; d.mkdir(parents=True, exist_ok=True)
         try:
             os.startfile(str(d))  # type: ignore[attr-defined]
         except OSError:
             pass
 
     def _menu(self, event=None):
-        c = self.clone
-        m = tk.Menu(self, tearoff=0, bg=theme.CARD, fg=theme.TEXT,
-                    activebackground=theme.ACCENT, activeforeground=theme.ON_ACCENT,
-                    bd=0, relief="flat", font=(theme.FONT, 10))
-        m.add_command(label="  " + tr("Abrir"), command=self._open)
-        if self.app.manager.is_running(c.id):
-            m.add_command(label="  " + tr("Detener"), command=self._stop)
-        m.add_command(label="  " + tr("Detalles"), command=lambda: self.app.show_details(c))
-        m.add_command(label="  " + tr("Editar"), command=lambda: self.app.edit_clone(c))
-        m.add_command(label="  " + tr("Duplicar"), command=lambda: self.app.duplicate_clone(c))
-        m.add_command(label="  " + tr("Reubicar app (.exe)"), command=lambda: self.app.relocate_app(c))
-        m.add_separator()
-        m.add_command(label="  " + (tr("Quitar de favoritos") if c.favorite else tr("Marcar favorito")),
-                      command=self._toggle_fav)
-        m.add_command(label="  " + tr("Subir"), command=lambda: self.app.move_clone(c, -1))
-        m.add_command(label="  " + tr("Bajar"), command=lambda: self.app.move_clone(c, +1))
-        m.add_separator()
-        m.add_command(label="  " + (tr("Quitar acceso directo del escritorio") if c.desktop_shortcut
-                                    else tr("Acceso directo en el escritorio")),
-                      command=lambda: self.app.toggle_shortcut(c, "desktop"))
-        m.add_command(label="  " + (tr("Quitar del menu Inicio") if c.start_menu
-                                    else tr("Anadir al menu Inicio")),
-                      command=lambda: self.app.toggle_shortcut(c, "start_menu"))
-        m.add_command(label="  " + (tr("No iniciar con Windows") if c.startup
-                                    else tr("Iniciar con Windows")),
-                      command=lambda: self.app.toggle_shortcut(c, "startup"))
-        m.add_command(label="  " + tr("Copiar comando de lanzamiento"),
-                      command=lambda: self.app.copy_launch_command(c))
-        m.add_command(label="  " + tr("Abrir carpeta de datos"), command=self._open_folder)
-        m.add_command(label="  " + tr("Reiniciar sesion (borrar datos)"),
-                      command=lambda: self.app.reset_clone(c))
-        m.add_separator()
-        m.add_command(label="  " + tr("Eliminar clon"), command=lambda: self.app.delete_clone(c))
-        try:
-            if event is not None:
-                m.tk_popup(event.x_root, event.y_root)
-            else:
-                m.tk_popup(self.winfo_rootx() + self.winfo_width() - 30,
-                           self.winfo_rooty() + self.winfo_height() - 20)
-        finally:
-            m.grab_release()
+        self.app.card_menu(self.clone, event, self)
 
 
 class App(ctk.CTk):
-    def __init__(self):
+    def __init__(self, clone_preset: dict | None = None):
         super().__init__()
         self.manager = Manager()
         self.settings = Settings()
+        self._preset = clone_preset
         i18n.set_language(self.settings.get("language"))
-        self._mode = resolve_theme(self.settings.get("theme"))
-        theme.apply(self._mode)
-        ctk.set_appearance_mode(self._mode)
+        self._apply_scale_and_theme()
 
         self._img_cache: dict[str, ctk.CTkImage] = {}
         self.cards: list[CloneCard] = []
+        self.selected: set[str] = set()
         self.view = self.settings.get("view")
         self.sort = self.settings.get("sort")
         self.tag_filter = "Todas"
+        self.show_archived = False
+        self.tray = Tray(self)
 
         self.title(tr("AppCloner  ·  clonador de apps con sesiones independientes"))
-        self.geometry("1120x720")
-        self.minsize(860, 560)
+        self.geometry("1160x740")
+        self.minsize(880, 580)
         self._set_window_icon()
+        self.protocol("WM_DELETE_WINDOW", self._on_close_window)
 
         self._build_ui()
         self.refresh()
         self._bind_keys()
         self.after(1500, self._poll)
+        self.after(300, self._startup_tasks)
+
+    def _apply_scale_and_theme(self):
+        try:
+            ctk.set_widget_scaling(float(self.settings.get("ui_scale")))
+        except Exception:
+            pass
+        self._mode = resolve_theme(self.settings.get("theme"))
+        accent = winextra.windows_accent() if self.settings.get("accent_from_windows") else None
+        theme.apply(self._mode, high_contrast=bool(self.settings.get("high_contrast")), accent=accent)
+        ctk.set_appearance_mode(theme.MODE)
+
+    def _startup_tasks(self):
+        self.manager.trash_purge(int(self.settings.get("trash_days") or 30))
+        if self.settings.get("minimize_to_tray") and self.tray.available():
+            self.tray.start()
+        if self.settings.get("check_updates"):
+            threading.Thread(target=self._check_updates_bg, daemon=True).start()
+        if not self.settings.get("first_run_done"):
+            self.settings.set("first_run_done", True)
+            self.after(400, self._run_wizard)
+        elif self._preset:
+            self.after(200, lambda: self.new_clone(preset=self._preset))
 
     # ---------------------------------------------------------------- setup
     def _set_window_icon(self):
@@ -273,6 +281,9 @@ class App(ctk.CTk):
         self.bind("<Control-f>", lambda _e: self.search.focus_set())
         self.bind("<F5>", lambda _e: self.refresh())
         self.bind("<Control-q>", lambda _e: self.close_all())
+        self.bind("<Control-comma>", lambda _e: self.open_preferences())
+        self.bind("<Escape>", lambda _e: self.clear_selection())
+        self.bind("<Delete>", lambda _e: self._delete_selected())
 
     def _build_ui(self):
         self.configure(fg_color=theme.BG)
@@ -290,132 +301,138 @@ class App(ctk.CTk):
 
     # -------------------------------------------------------------- sidebar
     def _build_sidebar(self):
-        bar = ctk.CTkFrame(self, fg_color=theme.SIDEBAR, corner_radius=0, width=244,
-                           border_width=0)
+        bar = ctk.CTkScrollableFrame(self, fg_color=theme.SIDEBAR, corner_radius=0, width=244)
         bar.pack(side="left", fill="y")
-        bar.pack_propagate(False)
+        try:
+            bar._scrollbar.configure(width=0)
+        except Exception:
+            pass
         ctk.CTkFrame(self, fg_color=theme.STROKE, width=1, corner_radius=0).pack(side="left", fill="y")
 
-        head = ctk.CTkFrame(bar, fg_color="transparent")
-        head.pack(fill="x", padx=20, pady=(24, 16))
+        head = ctk.CTkFrame(bar, fg_color="transparent"); head.pack(fill="x", padx=16, pady=(20, 14))
         logo = self.image_logo()
         if logo:
             ctk.CTkLabel(head, text="", image=logo).pack(side="left")
-        box = ctk.CTkFrame(head, fg_color="transparent")
-        box.pack(side="left", padx=(10, 0))
-        ctk.CTkLabel(box, text="AppCloner", font=theme.font(18, "bold"),
-                     text_color=theme.TEXT).pack(anchor="w")
-        ctk.CTkLabel(box, text=tr("sesiones independientes"), font=theme.font(10),
-                     text_color=theme.MUTED).pack(anchor="w")
+        box = ctk.CTkFrame(head, fg_color="transparent"); box.pack(side="left", padx=(10, 0))
+        ctk.CTkLabel(box, text="AppCloner", font=theme.font(18, "bold"), text_color=theme.TEXT).pack(anchor="w")
+        ctk.CTkLabel(box, text=tr("sesiones independientes"), font=theme.font(10), text_color=theme.MUTED).pack(anchor="w")
 
-        ctk.CTkButton(bar, text="＋  " + tr("Nuevo clon"), height=42, font=theme.font(14, "bold"),
-                      fg_color=theme.ACCENT, hover_color=theme.ACCENT_HOVER, text_color=theme.ON_ACCENT,
-                      command=self.new_clone).pack(fill="x", padx=16, pady=(4, 8))
-        ctk.CTkButton(bar, text=tr("Desde apps instaladas"), height=36, font=theme.font(12),
-                      fg_color=theme.INPUT, hover_color=theme.CARD_HOVER, text_color=theme.TEXT,
-                      border_width=1, border_color=theme.STROKE,
-                      command=self.add_from_installed).pack(fill="x", padx=16, pady=(0, 6))
-        ctk.CTkButton(bar, text=tr("Crear varios clones"), height=36, font=theme.font(12),
-                      fg_color=theme.INPUT, hover_color=theme.CARD_HOVER, text_color=theme.TEXT,
-                      border_width=1, border_color=theme.STROKE,
-                      command=self.bulk_create).pack(fill="x", padx=16, pady=(0, 14))
+        self._side_btn(bar, "＋  " + tr("Nuevo clon"), self.new_clone, primary=True)
+        self._side_btn(bar, tr("Desde apps instaladas"), self.add_from_installed)
+        self._side_btn(bar, tr("Crear varios clones"), self.bulk_create)
 
         ctk.CTkLabel(bar, text=tr("FILTRAR POR ETIQUETA"), font=theme.font(10, "bold"),
-                     text_color=theme.FAINT).pack(anchor="w", padx=20, pady=(4, 4))
-        self.tag_menu = ctk.CTkOptionMenu(bar, values=[tr("Todas")], command=self._on_tag,
-                                          fg_color=theme.INPUT, button_color=theme.INPUT,
-                                          button_hover_color=theme.CARD_HOVER, text_color=theme.TEXT,
-                                          dropdown_fg_color=theme.CARD, dropdown_hover_color=theme.CARD_HOVER,
-                                          dropdown_text_color=theme.TEXT)
-        self.tag_menu.pack(fill="x", padx=16)
+                     text_color=theme.FAINT).pack(anchor="w", padx=18, pady=(10, 3))
+        self.tag_menu = self._side_menu(bar, [tr("Todas")], self._on_tag)
+        ctk.CTkLabel(bar, text=tr("GRUPO"), font=theme.font(10, "bold"),
+                     text_color=theme.FAINT).pack(anchor="w", padx=18, pady=(8, 3))
+        self.group_menu = self._side_menu(bar, [tr("Todos")], self._on_group)
 
-        # Footer
-        foot = ctk.CTkFrame(bar, fg_color="transparent")
-        foot.pack(side="bottom", fill="x", padx=16, pady=16)
+        ctk.CTkLabel(bar, text=tr("HERRAMIENTAS"), font=theme.font(10, "bold"),
+                     text_color=theme.FAINT).pack(anchor="w", padx=18, pady=(12, 3))
+        for label, cmd in [(tr("Plantillas"), self.open_templates),
+                           (tr("Perfiles de arranque"), self.open_profiles),
+                           (tr("Papelera"), self.open_trash),
+                           (tr("Preferencias"), self.open_preferences)]:
+            ctk.CTkButton(bar, text=label, height=32, anchor="w", fg_color="transparent",
+                          hover_color=theme.CARD_HOVER, text_color=theme.TEXT, font=theme.font(12),
+                          command=cmd).pack(fill="x", padx=14, pady=1)
+
+        foot = ctk.CTkFrame(bar, fg_color="transparent"); foot.pack(fill="x", padx=16, pady=(14, 12))
         self.stats_lbl = ctk.CTkLabel(foot, text="", font=theme.font(11), text_color=theme.MUTED,
                                       anchor="w", justify="left")
-        self.stats_lbl.pack(fill="x", pady=(0, 10))
-
-        ctk.CTkLabel(foot, text=tr("IDIOMA"), font=theme.font(10, "bold"),
-                     text_color=theme.FAINT).pack(anchor="w", pady=(0, 2))
-        self.lang_menu = ctk.CTkOptionMenu(
-            foot, values=list(i18n.LANGS.values()), command=self._on_lang,
-            fg_color=theme.INPUT, button_color=theme.INPUT,
-            button_hover_color=theme.CARD_HOVER, text_color=theme.TEXT,
-            dropdown_fg_color=theme.CARD, dropdown_hover_color=theme.CARD_HOVER,
-            dropdown_text_color=theme.TEXT)
-        self.lang_menu.set(i18n.LANGS.get(i18n.current(), "Español"))
-        self.lang_menu.pack(fill="x", pady=(0, 10))
-
-        ctk.CTkLabel(foot, text=tr("TEMA"), font=theme.font(10, "bold"),
-                     text_color=theme.FAINT).pack(anchor="w", pady=(0, 2))
+        self.stats_lbl.pack(fill="x", pady=(0, 8))
+        ctk.CTkLabel(foot, text=tr("IDIOMA"), font=theme.font(10, "bold"), text_color=theme.FAINT).pack(anchor="w")
+        self.lang_menu = self._side_menu(foot, list(i18n.LANGS.values()), self._on_lang,
+                                         i18n.LANGS.get(i18n.current(), "Español"))
+        ctk.CTkLabel(foot, text=tr("TEMA"), font=theme.font(10, "bold"), text_color=theme.FAINT).pack(anchor="w", pady=(8, 2))
         self._theme_labels = {"light": tr("Claro"), "dark": tr("Oscuro"), "system": tr("Sistema")}
-        self.theme_seg = ctk.CTkSegmentedButton(
-            foot, values=list(self._theme_labels.values()), command=self._on_theme,
-            fg_color=theme.INPUT, selected_color=theme.ACCENT, selected_hover_color=theme.ACCENT_HOVER,
-            unselected_color=theme.INPUT, unselected_hover_color=theme.CARD_HOVER,
-            text_color=theme.TEXT)
+        self.theme_seg = ctk.CTkSegmentedButton(foot, values=list(self._theme_labels.values()),
+                                                command=self._on_theme, fg_color=theme.INPUT,
+                                                selected_color=theme.ACCENT, selected_hover_color=theme.ACCENT_HOVER,
+                                                unselected_color=theme.INPUT, unselected_hover_color=theme.CARD_HOVER,
+                                                text_color=theme.TEXT)
         self.theme_seg.set(self._theme_labels.get(self.settings.get("theme"), tr("Claro")))
-        self.theme_seg.pack(fill="x", pady=(0, 10))
-
-        rowb = ctk.CTkFrame(foot, fg_color="transparent")
-        rowb.pack(fill="x")
-        ctk.CTkButton(rowb, text=tr("Carpeta de datos"), height=32, font=theme.font(11),
-                      fg_color=theme.INPUT, hover_color=theme.CARD_HOVER, text_color=theme.MUTED,
-                      border_width=1, border_color=theme.STROKE,
+        self.theme_seg.pack(fill="x", pady=(0, 8))
+        rowb = ctk.CTkFrame(foot, fg_color="transparent"); rowb.pack(fill="x")
+        ctk.CTkButton(rowb, text=tr("Carpeta de datos"), height=32, font=theme.font(11), fg_color=theme.INPUT,
+                      hover_color=theme.CARD_HOVER, text_color=theme.MUTED, border_width=1, border_color=theme.STROKE,
                       command=self._open_data).pack(side="left", fill="x", expand=True)
-        ctk.CTkButton(rowb, text=tr("Mas") + " ▾", width=64, height=32, font=theme.font(11),
-                      fg_color=theme.INPUT, hover_color=theme.CARD_HOVER, text_color=theme.MUTED,
-                      border_width=1, border_color=theme.STROKE,
+        ctk.CTkButton(rowb, text=tr("Mas") + " ▾", width=64, height=32, font=theme.font(11), fg_color=theme.INPUT,
+                      hover_color=theme.CARD_HOVER, text_color=theme.MUTED, border_width=1, border_color=theme.STROKE,
                       command=self._more_menu).pack(side="left", padx=(6, 0))
-        ctk.CTkLabel(foot, text=f"v{__version__}", font=theme.font(10),
-                     text_color=theme.FAINT).pack(anchor="w", pady=(8, 0))
+        ctk.CTkLabel(foot, text=f"v{__version__}", font=theme.font(10), text_color=theme.FAINT).pack(anchor="w", pady=(8, 0))
+
+    def _side_btn(self, parent, text, cmd, primary=False):
+        ctk.CTkButton(parent, text=text, height=42 if primary else 34,
+                      font=theme.font(14 if primary else 12, "bold" if primary else "normal"),
+                      fg_color=theme.ACCENT if primary else theme.INPUT,
+                      hover_color=theme.ACCENT_HOVER if primary else theme.CARD_HOVER,
+                      text_color=theme.ON_ACCENT if primary else theme.TEXT,
+                      border_width=0 if primary else 1, border_color=theme.STROKE,
+                      command=cmd).pack(fill="x", padx=16, pady=(4, 4))
+
+    def _side_menu(self, parent, values, cmd, default=None):
+        m = ctk.CTkOptionMenu(parent, values=values, command=cmd, fg_color=theme.INPUT, button_color=theme.INPUT,
+                              button_hover_color=theme.CARD_HOVER, text_color=theme.TEXT, dropdown_fg_color=theme.CARD,
+                              dropdown_hover_color=theme.CARD_HOVER, dropdown_text_color=theme.TEXT)
+        if default:
+            m.set(default)
+        m.pack(fill="x", padx=14)
+        return m
 
     # -------------------------------------------------------------- main
     def _build_main(self):
-        wrap = ctk.CTkFrame(self, fg_color="transparent")
-        wrap.pack(side="left", fill="both", expand=True)
+        wrap = ctk.CTkFrame(self, fg_color="transparent"); wrap.pack(side="left", fill="both", expand=True)
 
-        bar = ctk.CTkFrame(wrap, fg_color="transparent")
-        bar.pack(fill="x", padx=28, pady=(22, 6))
-        left = ctk.CTkFrame(bar, fg_color="transparent")
-        left.pack(side="left", anchor="w")
-        ctk.CTkLabel(left, text=tr("Mis clones"), font=theme.font(23, "bold"),
-                     text_color=theme.TEXT).pack(anchor="w")
+        self.banner = ctk.CTkFrame(wrap, fg_color=theme.ACCENT_SOFT, corner_radius=0, height=0)
+        # (se muestra si hay actualizacion)
+
+        bar = ctk.CTkFrame(wrap, fg_color="transparent"); bar.pack(fill="x", padx=28, pady=(20, 6))
+        self._topbar = bar
+        left = ctk.CTkFrame(bar, fg_color="transparent"); left.pack(side="left", anchor="w")
+        ctk.CTkLabel(left, text=tr("Mis clones"), font=theme.font(23, "bold"), text_color=theme.TEXT).pack(anchor="w")
         self.subtitle = ctk.CTkLabel(left, text="", font=theme.font(12), text_color=theme.MUTED)
         self.subtitle.pack(anchor="w", pady=(1, 0))
-
-        right = ctk.CTkFrame(bar, fg_color="transparent")
-        right.pack(side="right", anchor="e")
-        self.search = ctk.CTkEntry(right, width=200, height=36, fg_color=theme.INPUT,
-                                   border_color=theme.INPUT_BORDER, text_color=theme.TEXT,
-                                   placeholder_text=tr("Buscar…"))
+        right = ctk.CTkFrame(bar, fg_color="transparent"); right.pack(side="right", anchor="e")
+        self.search = ctk.CTkEntry(right, width=190, height=36, fg_color=theme.INPUT, border_color=theme.INPUT_BORDER,
+                                   text_color=theme.TEXT, placeholder_text=tr("Buscar…"))
         self.search.pack(side="left", padx=(0, 8))
         self.search.bind("<KeyRelease>", lambda _e: self.refresh())
-        self._sort_labels = {"manual": tr("Manual"), "name": tr("Nombre"),
-                             "recent": tr("Recientes"), "used": tr("Mas usados")}
-        self.sort_menu = ctk.CTkOptionMenu(
-            right, width=140, values=list(self._sort_labels.values()),
-            command=self._on_sort, fg_color=theme.INPUT, button_color=theme.INPUT,
-            button_hover_color=theme.CARD_HOVER, text_color=theme.TEXT,
-            dropdown_fg_color=theme.CARD, dropdown_hover_color=theme.CARD_HOVER,
-            dropdown_text_color=theme.TEXT)
+        self._sort_labels = {"manual": tr("Manual"), "name": tr("Nombre"), "recent": tr("Recientes"), "used": tr("Mas usados")}
+        self.sort_menu = ctk.CTkOptionMenu(right, width=130, values=list(self._sort_labels.values()),
+                                           command=self._on_sort, fg_color=theme.INPUT, button_color=theme.INPUT,
+                                           button_hover_color=theme.CARD_HOVER, text_color=theme.TEXT,
+                                           dropdown_fg_color=theme.CARD, dropdown_hover_color=theme.CARD_HOVER,
+                                           dropdown_text_color=theme.TEXT)
         self.sort_menu.set(self._sort_labels.get(self.sort, tr("Manual")))
         self.sort_menu.pack(side="left", padx=(0, 8))
-        self.view_btn = ctk.CTkButton(right, text="☰" if self.view == "grid" else "▦", width=40,
-                                      height=36, fg_color=theme.INPUT, hover_color=theme.CARD_HOVER,
-                                      text_color=theme.TEXT, font=theme.font(15),
-                                      command=self._toggle_view)
+        self._view_icon = {"grid": "☰", "list": "▦", "icons": "◳"}
+        self.view_btn = ctk.CTkButton(right, text=self._view_icon.get(self.view, "☰"), width=40, height=36,
+                                      fg_color=theme.INPUT, hover_color=theme.CARD_HOVER, text_color=theme.TEXT,
+                                      font=theme.font(15), command=self._cycle_view)
         self.view_btn.pack(side="left", padx=(0, 8))
-        ctk.CTkButton(right, text=tr("Cerrar todo"), height=36, font=theme.font(12),
-                      fg_color=theme.INPUT, hover_color=theme.RED_SOFT, text_color=theme.MUTED,
-                      border_width=1, border_color=theme.STROKE,
+        Tooltip(self.view_btn, tr("Cambiar vista (cuadricula / lista / iconos)"))
+        ctk.CTkButton(right, text=tr("Cerrar todo"), height=36, font=theme.font(12), fg_color=theme.INPUT,
+                      hover_color=theme.RED_SOFT, text_color=theme.MUTED, border_width=1, border_color=theme.STROKE,
                       command=self.close_all).pack(side="left")
 
-        self.toast = ctk.CTkLabel(wrap, text="", font=theme.font(11), text_color=theme.ACCENT,
-                                  anchor="w")
-        self.toast.pack(fill="x", padx=30)
+        # barra de accion en lote (multiseleccion)
+        self.bulk = ctk.CTkFrame(wrap, fg_color=theme.ACCENT_SOFT, corner_radius=10)
+        self.bulk_lbl = ctk.CTkLabel(self.bulk, text="", font=theme.font(12, "bold"), text_color=theme.ACCENT)
+        self.bulk_lbl.pack(side="left", padx=14, pady=8)
+        for label, cmd in [(tr("Abrir"), self._bulk_open), (tr("Cerrar"), self._bulk_close),
+                           (tr("Grupo…"), self._bulk_group), (tr("Archivar"), self._bulk_archive),
+                           (tr("Eliminar"), self._delete_selected)]:
+            ctk.CTkButton(self.bulk, text=label, height=30, font=theme.font(11), fg_color=theme.CARD,
+                          hover_color=theme.CARD_HOVER, text_color=theme.TEXT, border_width=1,
+                          border_color=theme.STROKE, command=cmd).pack(side="left", padx=(0, 6), pady=8)
+        ctk.CTkButton(self.bulk, text="✕", width=30, height=30, font=theme.font(12), fg_color="transparent",
+                      hover_color=theme.CARD_HOVER, text_color=theme.MUTED,
+                      command=self.clear_selection).pack(side="right", padx=8)
 
+        self.toast = ctk.CTkLabel(wrap, text="", font=theme.font(11), text_color=theme.ACCENT, anchor="w")
+        self.toast.pack(fill="x", padx=30)
         self.grid_frame = ctk.CTkScrollableFrame(wrap, fg_color="transparent")
         self.grid_frame.pack(fill="both", expand=True, padx=18, pady=(4, 16))
         self.grid_frame.bind("<Configure>", lambda _e: self._relayout())
@@ -439,8 +456,7 @@ class App(ctk.CTk):
         if key in self._img_cache:
             return self._img_cache[key]
         try:
-            p = paths.resource("appcloner/assets/appcloner.png")
-            pil = Image.open(p).convert("RGBA")
+            pil = Image.open(paths.resource("appcloner/assets/appcloner.png")).convert("RGBA")
             img = ctk.CTkImage(light_image=pil, dark_image=pil, size=(size, size))
             self._img_cache[key] = img
             return img
@@ -476,36 +492,34 @@ class App(ctk.CTk):
             return str(iso)
 
     def _ordered(self) -> list[Clone]:
-        clones = list(self.manager.clones)
-        key = {
-            "name": lambda c: c.name.lower(),
-            "recent": lambda c: c.last_opened or "",
-            "used": lambda c: c.usage_count or 0,
-            "manual": lambda c: c.position,
-        }.get(self.sort, lambda c: c.position)
-        reverse = self.sort in ("recent", "used")
-        clones.sort(key=key, reverse=reverse)
-        clones.sort(key=lambda c: not c.favorite)  # favoritos arriba (estable)
+        clones = [c for c in self.manager.clones if self.show_archived or not c.archived]
+        key = {"name": lambda c: c.name.lower(), "recent": lambda c: c.last_opened or "",
+               "used": lambda c: c.usage_count or 0, "manual": lambda c: c.position}.get(
+            self.sort, lambda c: c.position)
+        clones.sort(key=key, reverse=self.sort in ("recent", "used"))
+        clones.sort(key=lambda c: (c.group or "￿"))   # agrupar
+        clones.sort(key=lambda c: not c.favorite)
         return clones
 
     def _filtered(self) -> list[Clone]:
         q = self.search.get().strip().lower() if hasattr(self, "search") else ""
-        tag = self.tag_filter
         out = []
         for c in self._ordered():
             if q and q not in c.name.lower() and q not in c.target_name.lower() \
                     and not any(q in t.lower() for t in c.tags):
                 continue
-            if tag != "Todas" and tag not in c.tags:
+            if self.tag_filter != "Todas" and self.tag_filter not in c.tags:
+                continue
+            if getattr(self, "group_filter", "Todos") != "Todos" and c.group != self.group_filter:
                 continue
             out.append(c)
         return out
 
-    def _all_tags(self) -> list[str]:
-        tags = set()
+    def _all_tags(self):
+        s = set()
         for c in self.manager.clones:
-            tags.update(c.tags)
-        return sorted(tags)
+            s.update(c.tags)
+        return sorted(s)
 
     # -------------------------------------------------------------- refresco
     def refresh(self):
@@ -515,45 +529,63 @@ class App(ctk.CTk):
         clones = self._filtered()
         for clone in clones:
             self.cards.append(CloneCard(self.grid_frame, self, clone, self.view))
-
-        has_any = bool(self.manager.clones)
+        has_any = bool([c for c in self.manager.clones if self.show_archived or not c.archived])
         if not has_any:
-            self.grid_frame.pack_forget()
-            self.empty.pack(fill="both", expand=True)
+            self.grid_frame.pack_forget(); self.empty.pack(fill="both", expand=True)
         else:
             self.empty.pack_forget()
             self.grid_frame.pack(fill="both", expand=True, padx=18, pady=(4, 16))
-
-        # menu de etiquetas
         tags = [tr("Todas")] + self._all_tags()
         self.tag_menu.configure(values=tags)
-        if self.tag_filter != "Todas" and self.tag_filter not in self._all_tags():
-            self.tag_filter = "Todas"
-            self.tag_menu.set(tr("Todas"))
-
+        groups = [tr("Todos")] + self.manager.all_groups()
+        self.group_menu.configure(values=groups)
         self._update_counts()
         for c in self.cards:
             c.refresh_running()
         self._relayout()
+        self._update_bulk_bar()
+        if self.tray.icon:
+            self.tray.refresh()
 
     def _relayout(self):
+        for h in getattr(self, "_group_headers", []):
+            h.destroy()
+        self._group_headers = []
         if not self.cards:
             return
         width = self.grid_frame.winfo_width()
-        if self.view == "list":
-            cols = 1
-        else:
-            cols = max(1, min(4, width // (GRID_W + 16)))
+        cw = {"grid": GRID_W, "list": 99999, "icons": ICON_W}[self.view]
+        cols = 1 if self.view == "list" else max(1, min(6, width // (cw + 16)))
         for card in self.cards:
             card.grid_forget()
         for i in range(8):
             self.grid_frame.grid_columnconfigure(i, weight=1 if i < cols else 0)
         sticky = "ew" if self.view == "list" else "nsew"
-        for idx, card in enumerate(self.cards):
-            r, c = divmod(idx, cols)
-            card.grid(row=r, column=c, padx=8, pady=7, sticky=sticky)
+        grouped = self._has_multiple_groups()
+        row = col = 0
+        cur_group = object()
+        for card in self.cards:
+            g = card.clone.group or ""
+            if grouped and g != cur_group:
+                if col != 0:
+                    row += 1; col = 0
+                header = ctk.CTkLabel(self.grid_frame, text=(g or tr("Sin grupo")).upper(),
+                                      font=theme.font(11, "bold"), text_color=theme.FAINT, anchor="w")
+                header.grid(row=row, column=0, columnspan=max(cols, 1), sticky="w", padx=10, pady=(10, 2))
+                self._group_headers.append(header)
+                row += 1
+                cur_group = g
+            card.grid(row=row, column=col, padx=8, pady=7, sticky=sticky)
+            col += 1
+            if col >= cols:
+                col = 0; row += 1
+
+    def _has_multiple_groups(self):
+        gs = {c.clone.group or "" for c in self.cards}
+        return len(gs) > 1
 
     def _poll(self):
+        self.manager.reconcile_usage()
         for card in self.cards:
             try:
                 card.refresh_running()
@@ -563,36 +595,32 @@ class App(ctk.CTk):
         self.after(1500, self._poll)
 
     def _update_counts(self):
-        n = len(self.manager.clones)
+        n = len([c for c in self.manager.clones if not c.archived])
         run = self.manager.running_count()
-        if n == 1:
-            self.subtitle.configure(text=tr("1 clon  ·  {run} en ejecucion").format(run=run))
-        else:
-            self.subtitle.configure(text=tr("{n} clones  ·  {run} en ejecucion").format(n=n, run=run))
+        self.subtitle.configure(text=(tr("1 clon  ·  {run} en ejecucion").format(run=run) if n == 1
+                                      else tr("{n} clones  ·  {run} en ejecucion").format(n=n, run=run)))
         try:
             size = self.manager.total_size_mb()
         except Exception:
             size = 0.0
-        self.stats_lbl.configure(
-            text=tr("{n} clones · {run} activos").format(n=n, run=run) + "\n"
-                 + tr("{size} MB en disco").format(size=f"{size:.0f}") + "\n"
-                 + str(paths.data_dir()))
+        self.stats_lbl.configure(text=tr("{n} clones · {run} activos").format(n=n, run=run) + "\n"
+                                 + tr("{size} MB en disco").format(size=f"{size:.0f}"))
 
     # -------------------------------------------------------------- toast/espera
-    def _toast(self, text: str, color=None):
+    def _toast(self, text, color=None):
         self.toast.configure(text=text, text_color=color or theme.ACCENT)
         self.after(2600, lambda: self.toast.configure(text=""))
+        if self.settings.get("notifications") and color == theme.GREEN:
+            winextra.toast("AppCloner", text)
 
-    def _run_busy(self, message: str, work, done=None):
-        """Ejecuta `work()` en segundo plano mostrando una barra animada; al
-        terminar llama `done(resultado)` en el hilo de la interfaz."""
+    def _run_busy(self, message, work, done=None):
         busy = BusyDialog(self, message)
         state: dict = {}
 
         def worker():
             try:
                 state["value"] = work()
-            except Exception as exc:  # noqa: BLE001 - se reporta al usuario
+            except Exception as exc:  # noqa: BLE001
                 state["error"] = exc
             self.after(0, finish)
 
@@ -602,220 +630,425 @@ class App(ctk.CTk):
                 alert(self, tr("Ha ocurrido un problema"), str(state["error"]))
             elif done:
                 done(state.get("value"))
-
         threading.Thread(target=worker, daemon=True).start()
 
-    # -------------------------------------------------------------- tema/vista
+    # -------------------------------------------------------------- selección
+    def toggle_selection(self, cid):
+        if cid in self.selected:
+            self.selected.discard(cid)
+        else:
+            self.selected.add(cid)
+        for c in self.cards:
+            c._apply_selection()
+        self._update_bulk_bar()
+
+    def clear_selection(self):
+        self.selected.clear()
+        for c in self.cards:
+            c._apply_selection()
+        self._update_bulk_bar()
+
+    def _update_bulk_bar(self):
+        if self.selected:
+            self.bulk_lbl.configure(text=tr("{n} seleccionados").format(n=len(self.selected)))
+            self.bulk.pack(fill="x", padx=28, pady=(0, 6), before=self.toast)
+        else:
+            self.bulk.pack_forget()
+
+    def _selected_clones(self):
+        return [c for c in self.manager.clones if c.id in self.selected]
+
+    def _bulk_open(self):
+        for c in self._selected_clones():
+            if not self.needs_pw(c):
+                self.launch_clone(c)
+        self.clear_selection()
+
+    def _bulk_close(self):
+        for c in self._selected_clones():
+            if self.manager.is_running(c.id):
+                self.manager.terminate(c)
+        self.clear_selection(); self.refresh()
+
+    def _bulk_group(self):
+        g = prompt(self, tr("Grupo"), tr("Nombre del grupo (vacio = sin grupo):"))
+        if g is None:
+            return
+        for c in self._selected_clones():
+            c.group = g.strip(); self.manager.save(c)
+        self.clear_selection(); self.refresh()
+
+    def _bulk_archive(self):
+        for c in self._selected_clones():
+            c.archived = True; self.manager.save(c)
+        self.clear_selection(); self.refresh()
+
+    def _delete_selected(self):
+        cl = self._selected_clones()
+        if not cl:
+            return
+        if not self.settings.get("confirm_delete") or ask(
+                self, tr("Eliminar"), tr("¿Enviar {n} clones a la papelera?").format(n=len(cl)),
+                ok_text=tr("Eliminar"), danger=True):
+            for c in cl:
+                self.manager.delete(c)
+            self.clear_selection(); self.refresh()
+
+    # -------------------------------------------------------------- tema/vista/idioma
     def _on_theme(self, value):
         mode = next((k for k, v in self._theme_labels.items() if v == value), "light")
         self.settings.set("theme", mode)
-        self._mode = resolve_theme(mode)
-        theme.apply(self._mode)
-        ctk.set_appearance_mode(self._mode)
-        self._rebuild()
+        self._apply_scale_and_theme(); self._rebuild()
 
     def _on_lang(self, value):
         code = next((k for k, v in i18n.LANGS.items() if v == value), "es")
-        self.settings.set("language", code)
-        i18n.set_language(code)
-        self._rebuild()
+        self.settings.set("language", code); i18n.set_language(code); self._rebuild()
 
-    def _toggle_view(self):
-        self.view = "list" if self.view == "grid" else "grid"
+    def _cycle_view(self):
+        order = ["grid", "list", "icons"]
+        self.view = order[(order.index(self.view) + 1) % 3]
         self.settings.set("view", self.view)
-        self.view_btn.configure(text="☰" if self.view == "grid" else "▦")
-        self.refresh()
+        self.view_btn.configure(text=self._view_icon[self.view]); self.refresh()
 
     def _on_sort(self, value):
         self.sort = next((k for k, v in self._sort_labels.items() if v == value), "manual")
-        self.settings.set("sort", self.sort)
-        self.refresh()
+        self.settings.set("sort", self.sort); self.refresh()
 
     def _on_tag(self, value):
-        self.tag_filter = "Todas" if value == tr("Todas") else value
-        self.refresh()
+        self.tag_filter = "Todas" if value == tr("Todas") else value; self.refresh()
+
+    def _on_group(self, value):
+        self.group_filter = "Todos" if value == tr("Todos") else value; self.refresh()
+
+    def apply_preferences(self):
+        self._apply_scale_and_theme()
+        if self.settings.get("minimize_to_tray") and self.tray.available() and not self.tray.icon:
+            self.tray.start()
+        self._rebuild()
 
     def _more_menu(self):
-        m = tk.Menu(self, tearoff=0, bg=theme.CARD, fg=theme.TEXT,
-                    activebackground=theme.ACCENT, activeforeground=theme.ON_ACCENT,
-                    bd=0, relief="flat", font=(theme.FONT, 10))
+        m = tk.Menu(self, tearoff=0, bg=theme.CARD, fg=theme.TEXT, activebackground=theme.ACCENT,
+                    activeforeground=theme.ON_ACCENT, bd=0, relief="flat", font=(theme.FONT, 10))
         m.add_command(label="  " + tr("Exportar configuracion…"), command=self.export_config)
         m.add_command(label="  " + tr("Importar configuracion…"), command=self.import_config)
+        m.add_command(label="  " + tr("Restaurar copia de un clon…"), command=self.restore_backup)
+        m.add_separator()
+        m.add_command(label="  " + (tr("Ocultar archivados") if self.show_archived else tr("Mostrar archivados")),
+                      command=self._toggle_archived)
+        m.add_command(label="  " + tr("Registro de eventos"), command=self.open_log)
+        m.add_command(label="  " + tr("Ayuda"), command=self.open_help)
+        m.add_command(label="  " + tr("Buscar actualizaciones"), command=self._check_updates_now)
         m.add_separator()
         m.add_command(label="  " + tr("Cerrar todos los clones"), command=self.close_all)
-        m.add_command(label="  " + tr("Acerca de AppCloner"),
-                      command=lambda: AboutDialog(self, __version__))
+        m.add_command(label="  " + tr("Acerca de AppCloner"), command=lambda: AboutDialog(self, __version__))
         try:
-            x = self.winfo_pointerx()
-            y = self.winfo_pointery()
-            m.tk_popup(x, y)
+            m.tk_popup(self.winfo_pointerx(), self.winfo_pointery())
         finally:
             m.grab_release()
 
-    # -------------------------------------------------------------- acciones
+    def _toggle_archived(self):
+        self.show_archived = not self.show_archived; self.refresh()
+
+    # -------------------------------------------------------------- acciones clon
     def _safe_sync(self, fn, clone):
         try:
             fn(clone)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as exc:
-            alert(self, tr("Aviso"),
-                  tr("No se pudo actualizar un acceso directo:\n{error}").format(error=exc))
+            alert(self, tr("Aviso"), tr("No se pudo actualizar un acceso directo:\n{error}").format(error=exc))
 
-    def _apply_result(self, clone: Clone, r: dict):
+    def _apply_result(self, clone, r):
         clone.name = r["name"]
         if r["target"] != clone.target:
-            clone.target = r["target"]
-            clone.icon = None
-        clone.args = r["args"]
-        clone.accent = r["accent"]
-        clone.tags = r["tags"]
-        clone.notes = r["notes"]
-        clone.extra_env = r["extra_env"]
-        clone.desktop_shortcut = r["desktop_shortcut"]
-        clone.start_menu = r["start_menu"]
-        clone.startup = r["startup"]
-        clone.full_sandbox = r["full_sandbox"]
+            clone.target = r["target"]; clone.icon = None
+        clone.args = r["args"]; clone.accent = r["accent"]; clone.tags = r["tags"]
+        clone.group = r["group"]; clone.notes = r["notes"]; clone.extra_env = r["extra_env"]
+        clone.desktop_shortcut = r["desktop_shortcut"]; clone.start_menu = r["start_menu"]
+        clone.startup = r["startup"]; clone.full_sandbox = r["full_sandbox"]
+        clone.launch_mode = r["launch_mode"]; clone.sandbox_box = r["sandbox_box"]
+        clone.run_account = r["run_account"]; clone.proxy = r["proxy"]; clone.user_agent = r["user_agent"]
+        clone.monitor = r["monitor"]; clone.remember_window = r["remember_window"]
+        clone.on_close = r["on_close"]; clone.disk_limit_mb = r["disk_limit_mb"]
+        clone.ephemeral = r["ephemeral"]; clone.locked = r["locked"]
 
-    def new_clone(self, preset: dict | None = None):
+    def new_clone(self, preset=None):
         dlg = CloneDialog(self, preset=preset)
         self.wait_window(dlg)
         if dlg.result:
             r = dlg.result
-            clone = self.manager.create(
-                r["name"], r["target"], r["args"], r["accent"],
-                full_sandbox=r["full_sandbox"], desktop_shortcut=r["desktop_shortcut"],
-                notes=r["notes"], tags=r["tags"], extra_env=r["extra_env"])
-            clone.start_menu = r["start_menu"]
-            clone.startup = r["startup"]
+            clone = self.manager.create(r["name"], r["target"], r["args"], r["accent"],
+                                        full_sandbox=r["full_sandbox"], desktop_shortcut=r["desktop_shortcut"],
+                                        notes=r["notes"], tags=r["tags"], extra_env=r["extra_env"])
+            self._apply_result(clone, r)
+            self.manager.save(clone)
             self._safe_sync(self.manager.sync_all_shortcuts, clone)
             self.refresh()
 
-    def edit_clone(self, clone: Clone):
+    def edit_clone(self, clone):
         dlg = CloneDialog(self, clone)
         self.wait_window(dlg)
         if dlg.result:
             self._apply_result(clone, dlg.result)
             self.manager.save(clone)
             self._safe_sync(self.manager.sync_all_shortcuts, clone)
-            self._img_cache.clear()
-            self.refresh()
+            self._img_cache.clear(); self.refresh()
 
-    def duplicate_clone(self, clone: Clone):
+    def duplicate_clone(self, clone):
         dup = self.manager.duplicate(clone)
         if dup and (dup.desktop_shortcut or dup.start_menu or dup.startup):
             self._safe_sync(self.manager.sync_all_shortcuts, dup)
         self.refresh()
 
-    def relocate_app(self, clone: Clone):
-        path = filedialog.askopenfilename(
-            parent=self, title=tr("Elige el nuevo .exe de la app"),
-            filetypes=[(tr("Aplicaciones"), "*.exe"), (tr("Todos"), "*.*")])
+    def relocate_app(self, clone):
+        path = filedialog.askopenfilename(parent=self, title=tr("Elige el nuevo .exe de la app"),
+                                          filetypes=[(tr("Aplicaciones"), "*.exe"), (tr("Todos"), "*.*")])
         if not path:
             return
-        clone.target = os.path.normpath(path)
-        clone.icon = None
-        self.manager.save(clone)
-        self._safe_sync(self.manager.sync_all_shortcuts, clone)
-        self._img_cache.clear()
-        self._toast(tr("Ruta de la app actualizada"))
-        self.refresh()
+        clone.target = os.path.normpath(path); clone.icon = None
+        self.manager.save(clone); self._safe_sync(self.manager.sync_all_shortcuts, clone)
+        self._img_cache.clear(); self._toast(tr("Ruta de la app actualizada")); self.refresh()
 
-    def toggle_favorite(self, clone: Clone):
-        clone.favorite = not clone.favorite
-        self.manager.save(clone)
-        self.refresh()
+    def toggle_favorite(self, clone):
+        clone.favorite = not clone.favorite; self.manager.save(clone); self.refresh()
 
-    def move_clone(self, clone: Clone, delta: int):
+    def move_clone(self, clone, delta):
         self.manager.move(clone, delta)
         if self.sort != "manual":
-            self.sort = "manual"
-            self.settings.set("sort", "manual")
-            self.sort_menu.set(self._sort_labels["manual"])
+            self.sort = "manual"; self.settings.set("sort", "manual"); self.sort_menu.set(self._sort_labels["manual"])
         self.refresh()
 
-    def toggle_shortcut(self, clone: Clone, kind: str):
+    def toggle_shortcut(self, clone, kind):
         if kind == "desktop":
-            clone.desktop_shortcut = not clone.desktop_shortcut
-            self._safe_sync(self.manager.sync_desktop_shortcut, clone)
+            clone.desktop_shortcut = not clone.desktop_shortcut; self._safe_sync(self.manager.sync_desktop_shortcut, clone)
         elif kind == "start_menu":
-            clone.start_menu = not clone.start_menu
-            self._safe_sync(self.manager.sync_start_menu, clone)
+            clone.start_menu = not clone.start_menu; self._safe_sync(self.manager.sync_start_menu, clone)
         elif kind == "startup":
-            clone.startup = not clone.startup
-            self._safe_sync(self.manager.sync_startup, clone)
+            clone.startup = not clone.startup; self._safe_sync(self.manager.sync_startup, clone)
         self.refresh()
 
-    def copy_launch_command(self, clone: Clone):
+    def copy_launch_command(self, clone):
         try:
-            self.clipboard_clear()
-            self.clipboard_append(self.manager.copy_command(clone))
+            self.clipboard_clear(); self.clipboard_append(self.manager.copy_command(clone))
             self._toast(tr("Comando de lanzamiento copiado al portapapeles"))
         except Exception:
             pass
 
-    def show_details(self, clone: Clone):
+    def show_details(self, clone):
         DetailsDialog(self, self, clone)
 
-    def delete_clone(self, clone: Clone):
-        if ask(self, tr("Eliminar clon"),
-               tr("¿Eliminar «{name}» y todos sus datos de sesion? No se puede deshacer.").format(
-                   name=clone.name),
-               ok_text=tr("Eliminar"), danger=True):
-            self.manager.delete(clone, delete_data=True)
-            self.refresh()
+    def delete_clone(self, clone):
+        if not self.settings.get("confirm_delete") or ask(
+                self, tr("Eliminar clon"),
+                tr("¿Enviar «{name}» a la papelera? Podras restaurarlo despues.").format(name=clone.name),
+                ok_text=tr("Eliminar"), danger=True):
+            self.manager.delete(clone); self.refresh()
 
-    def reset_clone(self, clone: Clone):
+    def reset_clone(self, clone):
         if ask(self, tr("Reiniciar sesion"),
-               tr("¿Borrar los datos de sesion de «{name}»? Tendras que iniciar sesion de nuevo.").format(
-                   name=clone.name),
+               tr("¿Borrar los datos de sesion de «{name}»? Tendras que iniciar sesion de nuevo.").format(name=clone.name),
                ok_text=tr("Reiniciar"), danger=True):
-            self.manager.reset_session(clone)
-            self._toast(tr("Sesion del clon reiniciada"))
+            self.manager.reset_session(clone); self._toast(tr("Sesion del clon reiniciada"))
 
-    def launch_clone(self, clone: Clone):
+    def archive_clone(self, clone):
+        clone.archived = not clone.archived; self.manager.save(clone); self.refresh()
+
+    def clear_cache(self, clone):
+        def work():
+            return self.manager.clear_cache(clone)
+
+        def done(freed):
+            self.manager.save(clone)
+            self._toast(tr("Cache borrada: {mb} MB liberados").format(mb=freed), theme.GREEN)
+        self._run_busy(tr("Borrando cache…"), work, done)
+
+    def encrypt_clone(self, clone):
+        turn_on = not clone.encrypted
+
+        def work():
+            return self.manager.set_encrypted(clone, turn_on)
+
+        def done(ok):
+            if ok:
+                self._toast(tr("Carpeta cifrada") if turn_on else tr("Cifrado desactivado"), theme.GREEN)
+            else:
+                alert(self, tr("Aviso"), tr("No se pudo cambiar el cifrado (EFS puede no estar disponible)."))
+            self.refresh()
+        self._run_busy(tr("Aplicando cifrado…"), work, done)
+
+    def backup_clone(self, clone):
+        path = filedialog.asksaveasfilename(parent=self, title=tr("Copia de seguridad del clon"),
+                                            defaultextension=".acbackup",
+                                            initialfile=f"{clone.name}.acbackup",
+                                            filetypes=[("AppCloner backup", "*.acbackup"), ("ZIP", "*.zip")])
+        if not path:
+            return
+        self._run_busy(tr("Creando copia de seguridad…"), lambda: self.manager.backup_clone(clone, path),
+                       lambda _v: self._toast(tr("Copia guardada"), theme.GREEN))
+
+    def save_as_template(self, clone):
+        name = prompt(self, tr("Guardar como plantilla"), tr("Nombre de la plantilla:"), placeholder=clone.name)
+        if not name:
+            return
+        from ..core.templates import Template
+        t = Template.new(name, target=clone.target, args=clone.args, accent=clone.accent, tags=list(clone.tags),
+                         extra_env=dict(clone.extra_env), launch_mode=clone.launch_mode,
+                         sandbox_box=clone.sandbox_box, full_sandbox=clone.full_sandbox,
+                         proxy=clone.proxy, user_agent=clone.user_agent,
+                         desktop_shortcut=clone.desktop_shortcut, notes=clone.notes)
+        self.manager.templates.add(t)
+        self._toast(tr("Plantilla guardada"), theme.GREEN)
+
+    def schedule_clone(self, clone, when):
+        if when == "off":
+            schedule.unschedule_clone(clone.id); self._toast(tr("Programacion quitada")); return
+        t = "09:00"
+        if when == "DAILY":
+            t = prompt(self, tr("Hora diaria"), tr("Hora en formato 24h (HH:MM):"), placeholder="09:00") or "09:00"
+        ok = schedule.schedule_clone(clone.id, clone.name, when, t)
+        self._toast(tr("Apertura programada") if ok else tr("No se pudo programar"),
+                    theme.GREEN if ok else theme.RED)
+
+    def add_to_profile(self, clone, profile):
+        if clone.id not in profile.clone_ids:
+            profile.clone_ids.append(clone.id); self.manager.profiles.update(profile)
+        self._toast(tr("Anadido a «{name}»").format(name=profile.name), theme.GREEN)
+
+    def open_in_monitor(self, clone, idx):
+        clone.monitor = idx; self.manager.save(clone)
+        if self.manager.is_running(clone.id):
+            self.manager.apply_window(clone)
+        self._toast(tr("Se abrira en el monitor {n}").format(n=idx + 1))
+
+    # -------------------------------------------------------------- lanzar
+    def needs_pw(self, clone):
+        return self.manager.needs_password(clone)
+
+    def launch_clone(self, clone):
+        if clone.locked and security.has_pin():
+            p = prompt(self, tr("PIN"), tr("Introduce el PIN para abrir «{name}».").format(name=clone.name), secret=True)
+            if not p or not security.verify_pin(p):
+                self._toast(tr("PIN incorrecto"), theme.RED); return
+        password = None
+        if self.needs_pw(clone):
+            password = prompt(self, tr("Contrasena de Windows"),
+                              tr("Contrasena de la cuenta «{acc}»:").format(acc=clone.run_account), secret=True)
+            if password is None:
+                return
         already = self.manager.is_running(clone.id)
         try:
-            self.manager.launch(clone)
+            self.manager.launch(clone, password=password)
         except LaunchError as exc:
-            alert(self, tr("No se pudo abrir el clon"), str(exc))
-            self.refresh()
-            return
+            alert(self, tr("No se pudo abrir el clon"), str(exc)); self.refresh(); return
         if already:
             self._toast(tr("«{name}» ya estaba abierta").format(name=clone.name))
+        else:
+            self._toast(tr("Abriendo «{name}»…").format(name=clone.name), theme.GREEN)
         self.after(400, lambda: [c.refresh_running() for c in self.cards])
-        self.after(1500, lambda: self._post_launch(clone))
+        self.after(1200, lambda: self.manager.apply_window(clone))
+        self.after(1600, lambda: self._post_launch(clone))
 
-    def _post_launch(self, clone: Clone):
+    def _post_launch(self, clone):
         msg = self.manager.check_launch(clone)
         if msg:
             alert(self, tr("El clon no se mantuvo abierto"), msg)
+        if clone.disk_limit_mb and clone.profile_size_mb() > clone.disk_limit_mb:
+            self._toast(tr("«{name}» supera su limite de disco").format(name=clone.name), theme.AMBER)
 
-    def terminate_clone(self, clone: Clone):
-        self.manager.terminate(clone)
-        self._toast(tr("«{name}» detenido").format(name=clone.name))
+    def terminate_clone(self, clone):
+        self.manager.terminate(clone); self._toast(tr("«{name}» detenido").format(name=clone.name))
         self.after(300, lambda: [c.refresh_running() for c in self.cards])
 
     def close_all(self):
         run = self.manager.running_count()
         if run == 0:
-            self._toast(tr("No hay clones en ejecucion"))
-            return
-        if ask(self, tr("Cerrar todos"),
-               tr("¿Cerrar los {run} clones en ejecucion?").format(run=run),
-               ok_text=tr("Cerrar todo")):
-            n = self.manager.close_all()
-            self._toast(tr("{n} clones cerrados").format(n=n))
-            self.after(400, lambda: [c.refresh_running() for c in self.cards])
+            self._toast(tr("No hay clones en ejecucion")); return
+        if ask(self, tr("Cerrar todos"), tr("¿Cerrar los {run} clones en ejecucion?").format(run=run), ok_text=tr("Cerrar todo")):
+            n = self.manager.close_all(); self._toast(tr("{n} clones cerrados").format(n=n))
+            self.after(400, self.refresh)
+
+    def run_profile(self, profile):
+        n = self.manager.launch_profile(profile)
+        self._toast(tr("Abriendo {n} clones…").format(n=n), theme.GREEN)
+        self.after(600, self.refresh)
+
+    # -------------------------------------------------------------- menu tarjeta
+    def card_menu(self, clone, event, card):
+        c = clone
+        m = tk.Menu(self, tearoff=0, bg=theme.CARD, fg=theme.TEXT, activebackground=theme.ACCENT,
+                    activeforeground=theme.ON_ACCENT, bd=0, relief="flat", font=(theme.FONT, 10))
+        m.add_command(label="  " + tr("Abrir"), command=lambda: self.launch_clone(c))
+        if self.manager.is_running(c.id):
+            m.add_command(label="  " + tr("Detener"), command=lambda: self.terminate_clone(c))
+        m.add_command(label="  " + tr("Detalles"), command=lambda: self.show_details(c))
+        m.add_command(label="  " + tr("Editar"), command=lambda: self.edit_clone(c))
+        m.add_command(label="  " + tr("Duplicar"), command=lambda: self.duplicate_clone(c))
+        m.add_command(label="  " + tr("Guardar como plantilla"), command=lambda: self.save_as_template(c))
+        m.add_command(label="  " + tr("Reubicar app (.exe)"), command=lambda: self.relocate_app(c))
+        m.add_separator()
+        m.add_command(label="  " + (tr("Quitar de favoritos") if c.favorite else tr("Marcar favorito")),
+                      command=lambda: self.toggle_favorite(c))
+        m.add_command(label="  " + tr("Subir"), command=lambda: self.move_clone(c, -1))
+        m.add_command(label="  " + tr("Bajar"), command=lambda: self.move_clone(c, +1))
+        m.add_command(label="  " + (tr("Desarchivar") if c.archived else tr("Archivar")),
+                      command=lambda: self.archive_clone(c))
+        # submenu accesos directos
+        sc = tk.Menu(m, tearoff=0, bg=theme.CARD, fg=theme.TEXT, activebackground=theme.ACCENT,
+                     activeforeground=theme.ON_ACCENT, font=(theme.FONT, 10))
+        sc.add_command(label="  " + (tr("Quitar acceso directo del escritorio") if c.desktop_shortcut
+                                     else tr("Acceso directo en el escritorio")),
+                       command=lambda: self.toggle_shortcut(c, "desktop"))
+        sc.add_command(label="  " + (tr("Quitar del menu Inicio") if c.start_menu else tr("Anadir al menu Inicio")),
+                       command=lambda: self.toggle_shortcut(c, "start_menu"))
+        sc.add_command(label="  " + (tr("No iniciar con Windows") if c.startup else tr("Iniciar con Windows")),
+                       command=lambda: self.toggle_shortcut(c, "startup"))
+        m.add_cascade(label="  " + tr("Accesos directos"), menu=sc)
+        # submenu programar
+        sch = tk.Menu(m, tearoff=0, bg=theme.CARD, fg=theme.TEXT, activebackground=theme.ACCENT,
+                      activeforeground=theme.ON_ACCENT, font=(theme.FONT, 10))
+        sch.add_command(label="  " + tr("Cada dia a una hora…"), command=lambda: self.schedule_clone(c, "DAILY"))
+        sch.add_command(label="  " + tr("Al iniciar sesion en Windows"), command=lambda: self.schedule_clone(c, "ONLOGON"))
+        sch.add_command(label="  " + tr("Quitar programacion"), command=lambda: self.schedule_clone(c, "off"))
+        m.add_cascade(label="  " + tr("Programar apertura"), menu=sch)
+        # submenu perfiles
+        if self.manager.profiles.profiles:
+            pf = tk.Menu(m, tearoff=0, bg=theme.CARD, fg=theme.TEXT, activebackground=theme.ACCENT,
+                         activeforeground=theme.ON_ACCENT, font=(theme.FONT, 10))
+            for p in self.manager.profiles.profiles:
+                pf.add_command(label="  " + p.name, command=lambda pp=p: self.add_to_profile(c, pp))
+            m.add_cascade(label="  " + tr("Anadir a perfil"), menu=pf)
+        # submenu monitor
+        mons = winextra.monitors()
+        if len(mons) > 1:
+            mm = tk.Menu(m, tearoff=0, bg=theme.CARD, fg=theme.TEXT, activebackground=theme.ACCENT,
+                         activeforeground=theme.ON_ACCENT, font=(theme.FONT, 10))
+            for mon in mons:
+                mm.add_command(label="  " + tr("Monitor {n}").format(n=mon["index"] + 1),
+                               command=lambda i=mon["index"]: self.open_in_monitor(c, i))
+            m.add_cascade(label="  " + tr("Abrir en monitor"), menu=mm)
+        m.add_separator()
+        m.add_command(label="  " + tr("Copiar comando de lanzamiento"), command=lambda: self.copy_launch_command(c))
+        m.add_command(label="  " + tr("Abrir carpeta de datos"), command=card._open_folder)
+        m.add_command(label="  " + tr("Borrar cache"), command=lambda: self.clear_cache(c))
+        m.add_command(label="  " + (tr("Descifrar carpeta") if c.encrypted else tr("Cifrar carpeta (EFS)")),
+                      command=lambda: self.encrypt_clone(c))
+        m.add_command(label="  " + tr("Copia de seguridad…"), command=lambda: self.backup_clone(c))
+        m.add_command(label="  " + tr("Reiniciar sesion (borrar datos)"), command=lambda: self.reset_clone(c))
+        m.add_separator()
+        m.add_command(label="  " + tr("Eliminar clon"), command=lambda: self.delete_clone(c))
+        try:
+            if event is not None:
+                m.tk_popup(event.x_root, event.y_root)
+            else:
+                m.tk_popup(card.winfo_rootx() + 20, card.winfo_rooty() + 20)
+        finally:
+            m.grab_release()
 
     # -------------------------------------------------------------- apps/bulk
     def add_from_installed(self):
-        self._run_busy(tr("Buscando apps instaladas…"), self.manager.scan_apps,
-                       self._show_app_picker)
+        self._run_busy(tr("Buscando apps instaladas…"), self.manager.scan_apps, self._show_app_picker)
 
     def _show_app_picker(self, apps):
         if not apps:
-            alert(self, tr("Sin resultados"),
-                  tr("No se encontraron apps instaladas para clonar."))
-            return
+            alert(self, tr("Sin resultados"), tr("No se encontraron apps instaladas para clonar.")); return
         dlg = AppPickerDialog(self, apps)
         self.wait_window(dlg)
         if dlg.result:
@@ -840,40 +1073,37 @@ class App(ctk.CTk):
                     except Exception:
                         pass
             return r["count"]
-
-        def done(n):
-            self._toast(tr("{n} clones creados").format(n=n))
-            self.refresh()
-
-        self._run_busy(tr("Creando {n} clones…").format(n=r["count"]), work, done)
+        self._run_busy(tr("Creando {n} clones…").format(n=r["count"]),
+                       work, lambda n: (self._toast(tr("{n} clones creados").format(n=n), theme.GREEN), self.refresh()))
 
     # -------------------------------------------------------------- config
     def export_config(self):
-        path = filedialog.asksaveasfilename(
-            parent=self, title=tr("Exportar configuracion"), defaultextension=".json",
-            initialfile="appcloner-clones.json", filetypes=[("JSON", "*.json")])
+        path = filedialog.asksaveasfilename(parent=self, title=tr("Exportar configuracion"),
+                                            defaultextension=".json", initialfile="appcloner-clones.json",
+                                            filetypes=[("JSON", "*.json")])
         if not path:
             return
         try:
-            self.manager.export_config(path)
-            self._toast(tr("Configuracion exportada"))
+            self.manager.export_config(path); self._toast(tr("Configuracion exportada"))
         except OSError as exc:
             alert(self, tr("Error al exportar"), str(exc))
 
     def import_config(self):
-        path = filedialog.askopenfilename(
-            parent=self, title=tr("Importar configuracion"),
-            filetypes=[("JSON", "*.json"), (tr("Todos"), "*.*")])
+        path = filedialog.askopenfilename(parent=self, title=tr("Importar configuracion"),
+                                          filetypes=[("JSON", "*.json"), (tr("Todos"), "*.*")])
         if not path:
             return
+        self._run_busy(tr("Importando configuracion…"), lambda: self.manager.import_config(path, replace=False),
+                       lambda n: (self._img_cache.clear(), self._toast(tr("{n} clones importados").format(n=n)), self.refresh()))
 
-        def done(n):
-            self._img_cache.clear()
-            self._toast(tr("{n} clones importados").format(n=n))
-            self.refresh()
-
-        self._run_busy(tr("Importando configuracion…"),
-                       lambda: self.manager.import_config(path, replace=False), done)
+    def restore_backup(self):
+        path = filedialog.askopenfilename(parent=self, title=tr("Restaurar copia de un clon"),
+                                          filetypes=[("AppCloner backup", "*.acbackup"), ("ZIP", "*.zip"), (tr("Todos"), "*.*")])
+        if not path:
+            return
+        self._run_busy(tr("Restaurando…"), lambda: self.manager.restore_backup(path),
+                       lambda c: (self._toast(tr("Clon restaurado") if c else tr("No se pudo restaurar"),
+                                              theme.GREEN if c else theme.RED), self.refresh()))
 
     def _open_data(self):
         try:
@@ -881,7 +1111,121 @@ class App(ctk.CTk):
         except OSError:
             pass
 
+    # -------------------------------------------------------------- tools/dialogs
+    def open_preferences(self):
+        PreferencesDialog(self, self)
 
-def run():
-    app = App()
+    def open_trash(self):
+        TrashDialog(self, self)
+
+    def open_templates(self):
+        TemplatesDialog(self, self)
+
+    def open_profiles(self):
+        ProfilesDialog(self, self)
+
+    def open_log(self):
+        LogDialog(self, self)
+
+    def open_help(self):
+        HelpDialog(self)
+
+    # -------------------------------------------------------------- wizard/updates
+    def _run_wizard(self):
+        def work():
+            apps = self.manager.scan_apps()
+            from ..core.recipes import POPULAR
+            names = {p["name"].lower() for p in POPULAR}
+            exes = {p["exe"].lower() for p in POPULAR}
+            sugg = []
+            for a in apps:
+                nm = a["name"].lower()
+                ex = os.path.basename(a["target"]).lower()
+                if any(k in nm for k in names) or ex in exes:
+                    sugg.append(a)
+            uniq = {}
+            for a in sugg:
+                uniq.setdefault(a["name"], a)
+            return list(uniq.values())
+
+        def done(sugg):
+            dlg = WizardDialog(self, self, sugg or [])
+            self.wait_window(dlg)
+            for a in dlg.result:
+                clone = self.manager.create(a["name"], a["target"], desktop_shortcut=True)
+                try:
+                    self.manager.sync_desktop_shortcut(clone)
+                except Exception:
+                    pass
+            if dlg.result:
+                self._toast(tr("{n} clones creados").format(n=len(dlg.result)), theme.GREEN)
+            self.refresh()
+            if self._preset:
+                self.after(200, lambda: self.new_clone(preset=self._preset))
+        self._run_busy(tr("Buscando apps instaladas…"), work, done)
+
+    def _check_updates_bg(self):
+        info = updates.check_latest()
+        if info and info.get("newer"):
+            self.after(0, lambda: self._show_update_banner(info))
+
+    def _check_updates_now(self):
+        self._run_busy(tr("Buscando actualizaciones…"), updates.check_latest, self._updates_result)
+
+    def _updates_result(self, info):
+        if info and info.get("newer"):
+            self._show_update_banner(info)
+        elif info:
+            self._toast(tr("Ya tienes la ultima version"), theme.GREEN)
+        else:
+            self._toast(tr("No se pudo comprobar"), theme.AMBER)
+
+    def _show_update_banner(self, info):
+        for w in self.banner.winfo_children():
+            w.destroy()
+        self.banner.configure(height=44)
+        try:
+            self.banner.pack(fill="x", before=self._topbar)
+        except Exception:
+            self.banner.pack(fill="x")
+        ctk.CTkLabel(self.banner, text=tr("Nueva version disponible: {v}").format(v=info["version"]),
+                     font=theme.font(12, "bold"), text_color=theme.ACCENT).pack(side="left", padx=16, pady=8)
+        ctk.CTkButton(self.banner, text=tr("Descargar"), height=30, font=theme.font(11), fg_color=theme.ACCENT,
+                      hover_color=theme.ACCENT_HOVER, text_color=theme.ON_ACCENT,
+                      command=lambda: self._open_url(info["url"])).pack(side="right", padx=8, pady=7)
+        ctk.CTkButton(self.banner, text="✕", width=30, height=30, fg_color="transparent", hover_color=theme.CARD_HOVER,
+                      text_color=theme.MUTED, command=lambda: self.banner.pack_forget()).pack(side="right", padx=6)
+
+    def _open_url(self, url):
+        try:
+            import webbrowser
+            webbrowser.open(url)
+        except Exception:
+            pass
+
+    # -------------------------------------------------------------- tray/cierre
+    def show_from_tray(self):
+        try:
+            self.deiconify(); self.lift(); self.focus_force()
+        except Exception:
+            pass
+
+    def _on_close_window(self):
+        if self.settings.get("minimize_to_tray") and self.tray.available():
+            if not self.tray.icon:
+                self.tray.start()
+            self.withdraw()
+        else:
+            self.quit_app()
+
+    def quit_app(self):
+        try:
+            self.tray.stop()
+        except Exception:
+            pass
+        self.destroy()
+
+
+def run(clone_preset: dict | None = None):
+    app = App(clone_preset=clone_preset)
     app.mainloop()
