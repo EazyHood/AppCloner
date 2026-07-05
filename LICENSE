@@ -1,21 +1,25 @@
-MIT License
+AppCloner License
+Copyright (c) 2026 EazyHood. All rights reserved.
 
-Copyright (c) 2026 EazyHood
+EazyHood is the sole author and owner of AppCloner. All rights to this software
+are reserved to EazyHood.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+PERMITTED
+- You are free to download, install, and use this software at no cost, for any
+  purpose (personal or commercial use of the app itself).
+- You may share unmodified copies of the software for free, as long as this
+  license and the author's attribution (EazyHood) are kept intact.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+NOT PERMITTED
+- You may NOT sell this software, charge for it, or bundle it into any product or
+  service that is sold, in whole or in part, whether modified or not, without the
+  prior written permission of the author.
+- You may NOT claim authorship or ownership of this software.
+- You may NOT remove or alter this license or the author's attribution.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHOR BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF
+CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

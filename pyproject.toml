@@ -1,10 +1,10 @@
 [project]
 name = "appcloner"
 version = "3.0.0"
-description = "Clonador de apps para Windows con sesiones independientes"
+description = "Clone Windows apps with independent sessions"
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "MIT" }
+license = { text = "Proprietary - (c) EazyHood, free to use, no resale" }
 authors = [{ name = "EazyHood" }]
 dependencies = ["customtkinter>=5.2.2", "pillow>=10.0", "pystray>=0.19"]
 
