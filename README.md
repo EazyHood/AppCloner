@@ -1,88 +1,98 @@
+<div align="center">
+
 # AppCloner
 
-Clonador de aplicaciones para Windows con sesiones independientes. Cada "clon"
-abre la misma app con su propio inicio de sesión, aislado de los demás, para que
-puedas tener varias cuentas abiertas a la vez (por ejemplo dos WhatsApp, tres
-Chrome, dos Discord…).
+**Clone Windows apps with independent sessions.**
+Run the same app several times, each clone signed in to a different account
+(two WhatsApps, three Chromes, two Discords…).
 
-> English: AppCloner is a Windows app cloner with isolated sessions — run the
-> same app several times, each clone signed in to a different account. UI in
-> Español, English, 中文, Português, Français and Deutsch.
+[![Download](https://img.shields.io/github/v/release/EazyHood/AppCloner?label=Download&style=for-the-badge)](https://github.com/EazyHood/AppCloner/releases/latest)
+[![Sponsor](https://img.shields.io/badge/%E2%9D%A4%20Sponsor-EazyHood-db61a2?style=for-the-badge&logo=githubsponsors)](https://github.com/sponsors/EazyHood)
+[![License](https://img.shields.io/badge/License-Free%20use%2C%20no%20resale-2b5fd0?style=for-the-badge)](LICENSE)
 
-Interfaz profesional con tema claro (por defecto), oscuro o del sistema, en 6
-idiomas, y muchas funciones (ver abajo).
+Professional UI with light / dark / system themes, soft shadows, and 6 languages
+(English, Español, 中文, Português, Français, Deutsch). **Default language: English.**
 
-![AppCloner](docs/screenshot.png)
+![AppCloner — light](docs/screenshot.png)
 
-## Instalación
+</div>
 
-- Portátil: descarga `AppCloner.exe` de la [última release](https://github.com/EazyHood/AppCloner/releases/latest).
-  No necesita Python ni instalación; doble clic y listo.
-- Instalador: `AppCloner-Setup.exe` de la release (crea accesos directos).
-- winget (cuando esté publicado): `winget install EazyHood.AppCloner`.
+## Screenshots
 
-La primera vez, Windows SmartScreen puede pedir confirmación por ser un binario
-sin firmar ("Más información" → "Ejecutar de todas formas").
+| Light | Dark | Icons view |
+|:-:|:-:|:-:|
+| ![Light](docs/screenshot.png) | ![Dark](docs/screenshot-dark.png) | ![Icons](docs/screenshot-icons.png) |
 
-## Funciones
+## Install
 
-Básico
-- Crear, editar, duplicar, archivar y eliminar clones (con papelera y restaurar).
-- Añadir "desde apps instaladas" (incluye apps de la Microsoft Store).
-- Crear varios clones de golpe; plantillas para configuraciones repetidas.
-- Vistas cuadrícula / lista / iconos; buscar, ordenar, etiquetas, grupos, favoritos.
-- Accesos directos en escritorio, menú Inicio y arranque; menú "Clonar con AppCloner"
-  en el Explorador.
+- **Portable:** download `AppCloner.exe` from the [latest release](https://github.com/EazyHood/AppCloner/releases/latest).
+  No Python or install needed — just double-click.
+- **Installer:** `AppCloner-Setup.exe` from the release (creates shortcuts).
+- **winget** (once published): `winget install EazyHood.AppCloner`.
 
-Aislamiento
-- Por carpeta (`--user-data-dir` / perfil) para navegadores y Electron.
-- Por redirección de entorno para apps nativas.
-- Modo Sandboxie-Plus y "otra cuenta de Windows" para las apps difíciles
-  (Steam, Epic, Spotify, apps con sesión en el registro).
-- Verificador que te dice si un clon se aisló de verdad.
+On first run, Windows SmartScreen may ask for confirmation because the binary is
+unsigned ("More info" → "Run anyway").
 
-Potencia
-- Proxy y user-agent por clon (navegadores).
-- PIN por clon, cifrado del perfil (EFS), clon invitado (efímero).
-- Perfiles de arranque (abrir un grupo de clones con un clic), programar aperturas.
-- Abrir en un monitor concreto y recordar posición/tamaño.
-- Copia de seguridad de un clon (con su sesión) y restauración.
-- Estadísticas: RAM, nº de procesos y tiempo de uso por clon.
-- Bandeja del sistema, notificaciones nativas, aviso de actualizaciones.
-- Exportar/importar toda la configuración.
-- 6 idiomas y accesibilidad (escala, alto contraste, reducir animaciones).
-- Atajos: Ctrl+N nuevo, Ctrl+F buscar, F5 refrescar, Ctrl+Q cerrar todos,
-  Ctrl+, preferencias, Supr eliminar selección.
+## Features
 
-Ver la [tabla de compatibilidad por app](docs/COMPATIBILITY.md).
+**Basics**
+- Create, edit, duplicate, archive and delete clones (with a Trash / restore).
+- Add "from installed apps" (including Microsoft Store apps).
+- Create several clones at once; templates for repeated setups.
+- Grid / list / icon views; search, sort, tags, groups, favorites.
+- Shortcuts on the desktop, Start menu and startup; "Clone with AppCloner" in the
+  File Explorer right-click menu.
 
-## Cómo funciona el aislamiento
+**Isolation**
+- By folder (`--user-data-dir` / profile) for browsers and Electron apps.
+- By environment redirection for native apps.
+- Sandboxie-Plus mode and "another Windows account" for hard apps (Steam, Epic,
+  Spotify, apps that store the session in the registry).
+- A checker that tells you whether a clone was actually isolated.
 
-No se copia ni se modifica la app original: cada clon se lanza con su propio
-espacio de datos. Es comodidad para separar cuentas, no una barrera de seguridad.
-Algunas apps (sesión en el registro, Store no-Electron, instancia única global)
-necesitan el modo Sandboxie o una cuenta de Windows aparte; AppCloner te avisa.
+**Power**
+- Proxy and user-agent per clone (browsers).
+- Per-clone PIN, profile encryption (EFS), guest (ephemeral) clone.
+- Launch profiles (open a group of clones with one click), scheduled openings.
+- Open on a specific monitor and remember window position/size.
+- Backup a clone (with its session) and restore it.
+- Stats: RAM, process count and total usage time per clone.
+- System tray, native notifications, update notice.
+- Export/import the whole configuration.
+- 6 languages and accessibility (UI scale, high contrast, reduce motion).
+- Shortcuts: Ctrl+N new, Ctrl+F search, F5 refresh, Ctrl+Q close all,
+  Ctrl+, preferences, Del delete selection.
 
-Ten en cuenta los términos de uso de cada app.
+See the [per-app compatibility table](docs/COMPATIBILITY.md).
 
-## Desde el código / compilar
+## How isolation works
 
-`pip install -r requirements.txt` y `python -m appcloner`. Para el .exe:
-`pip install pyinstaller` y ejecuta `build.bat` (sale en `dist\AppCloner.exe`).
+The original app is never copied or modified: each clone launches with its own
+data space. It's a convenience for separating accounts, not a security boundary.
+Some apps (session in the registry, non-Electron Store apps, global single
+instance) need Sandboxie mode or a separate Windows account; AppCloner tells you.
+
+Mind each app's terms of use.
+
+## From source / build
+
+`pip install -r requirements.txt` and `python -m appcloner`. For the .exe:
+`pip install pyinstaller` and run `build.bat` (output in `dist\AppCloner.exe`).
 Tests: `pytest -q`. Lint: `ruff check appcloner tests`.
 
-## Contribuir
+## Contributing
 
-Reportes de compatibilidad, recetas de apps y traducciones son bienvenidos: ver
+Compatibility reports, app recipes and translations are welcome — see
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Apoyar
+## Support
 
-AppCloner es gratis y de código abierto (MIT). Si te resulta útil, puedes
-apoyarlo con una estrella en GitHub o una donación (GitHub Sponsors / Ko-fi,
-enlaces en la pestaña "Sponsor" del repo). Sin límites artificiales ni funciones
-de pago: todo lo de arriba es gratis.
+AppCloner is free to use. If it helps you, consider a star on GitHub or a
+donation via **[GitHub Sponsors](https://github.com/sponsors/EazyHood)**. There
+are no paywalls or locked features — everything above is free.
 
-## Licencia
+## License & ownership
 
-MIT. Ver [LICENSE](LICENSE).
+Copyright © 2026 **EazyHood** — sole author and owner. All rights reserved.
+You may use and share this software for free, but you may **not sell it**. See
+[LICENSE](LICENSE).

@@ -1,28 +1,28 @@
-name: Reporte de error / Bug report
-description: Algo no funciona como esperabas
+name: Bug report
+description: Something doesn't work as expected
 labels: [bug]
 body:
   - type: textarea
     id: what
     attributes:
-      label: ¿Qué pasó? / What happened?
-      description: Describe el problema y qué esperabas.
+      label: What happened?
+      description: Describe the problem and what you expected.
     validations:
       required: true
   - type: input
     id: app
     attributes:
-      label: App que intentabas clonar / App you tried to clone
+      label: App you tried to clone
       placeholder: Chrome, WhatsApp, Discord…
   - type: textarea
     id: steps
     attributes:
-      label: Pasos para reproducir / Steps to reproduce
+      label: Steps to reproduce
       placeholder: |
         1. …
         2. …
   - type: input
     id: version
     attributes:
-      label: Versión de AppCloner y de Windows
-      placeholder: v3.0.0 · Windows 11 Home
+      label: AppCloner and Windows version
+      placeholder: v3.1.0 · Windows 11

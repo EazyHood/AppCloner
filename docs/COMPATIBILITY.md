@@ -1,29 +1,30 @@
-# Tabla de compatibilidad
+# Compatibility table
 
-Cómo se comportan las apps al clonarlas. ¿Probaste otra? Abre un issue de
-"Compatibilidad" y la añadimos.
+How apps behave when cloned. Tried another one? Open a "Compatibility" issue and
+we'll add it.
 
-Leyenda del método:
-- Carpeta = aislamiento por `--user-data-dir` / `-profile` / redirección de entorno (fiable, sin admin).
-- Sandboxie / Cuenta = necesita el modo Sandboxie o una cuenta de Windows aparte.
+Method legend:
+- Folder = isolation via `--user-data-dir` / `-profile` / environment redirection
+  (reliable, no admin).
+- Sandboxie / Account = needs Sandboxie mode or a separate Windows account.
 
-| App | Método | Aislamiento | Notas |
-|-----|--------|-------------|-------|
-| Chrome / Edge / Brave / Vivaldi | Carpeta (`--user-data-dir`) | Fiable | Cada carpeta = sesión totalmente separada |
-| Opera / Opera GX | Carpeta (`--user-data-dir`) | Con matices | Apunta a `opera.exe`, no a `launcher.exe` |
-| Firefox | Carpeta (`-profile -no-remote`) | Fiable | |
-| Telegram | Carpeta (`-workdir`) | Fiable | |
-| Discord | Carpeta (`--multi-instance --user-data-dir`) | Fiable | Apunta al `Discord.exe` con versión |
-| Signal | Carpeta (`--user-data-dir`) | Fiable | |
-| Slack | Carpeta (`--user-data-dir`) | Con matices | La versión de la Store no; usa la instalada |
-| WhatsApp | Carpeta / Store | Limitado | Electron sí; la de la Store necesita cuenta aparte |
-| Microsoft Teams | Carpeta / MSIX | Limitado | Clásico sí; el nuevo (ms-teams) no |
-| Claude Desktop (Store) | Carpeta (`--user-data-dir`) | Fiable | Es Electron; se lanza su .exe real de WindowsApps |
-| Spotify | Sandboxie / Cuenta | Limitado | Instancia única global |
-| Steam | Sandboxie / Cuenta | Limitado | Bloqueo global; 1 cuenta activa por cliente |
-| Epic Games | Sandboxie / Cuenta | Limitado | Instancia única, sin flag de perfil |
-| App de Electron genérica | Carpeta (`--user-data-dir`) | Con matices | Puede requerir un flag de multi-instancia propio |
-| App nativa genérica | Carpeta (entorno) | Con matices | Falla si usa rutas fijas o el registro (HKCU) |
+| App | Method | Isolation | Notes |
+|-----|--------|-----------|-------|
+| Chrome / Edge / Brave / Vivaldi | Folder (`--user-data-dir`) | Reliable | Each folder = a fully separate session |
+| Opera / Opera GX | Folder (`--user-data-dir`) | With caveats | Point to `opera.exe`, not `launcher.exe` |
+| Firefox | Folder (`-profile -no-remote`) | Reliable | |
+| Telegram | Folder (`-workdir`) | Reliable | |
+| Discord | Folder (`--multi-instance --user-data-dir`) | Reliable | Point to the versioned `Discord.exe` |
+| Signal | Folder (`--user-data-dir`) | Reliable | |
+| Slack | Folder (`--user-data-dir`) | With caveats | Store version won't; use the installed one |
+| WhatsApp | Folder / Store | Limited | Electron yes; the Store one needs a separate account |
+| Microsoft Teams | Folder / MSIX | Limited | Classic yes; the new one (ms-teams) no |
+| Claude Desktop (Store) | Folder (`--user-data-dir`) | Reliable | It's Electron; its real WindowsApps .exe is launched |
+| Spotify | Sandboxie / Account | Limited | Global single instance |
+| Steam | Sandboxie / Account | Limited | Global lock; 1 account active per client |
+| Epic Games | Sandboxie / Account | Limited | Single instance, no profile flag |
+| Generic Electron app | Folder (`--user-data-dir`) | With caveats | May need its own multi-instance flag |
+| Generic native app | Folder (environment) | With caveats | Fails if it uses fixed paths or the registry (HKCU) |
 
-Para las de "Sandboxie / Cuenta", AppCloner ofrece esos modos en la ventana de
-edición del clon (sección Aislamiento).
+For the "Sandboxie / Account" ones, AppCloner offers those modes in the clone's
+edit window (Isolation section).

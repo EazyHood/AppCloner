@@ -1,39 +1,43 @@
-# Contribuir a AppCloner
+# Contributing to AppCloner
 
-Gracias por tu interés. Formas de ayudar:
+Thanks for your interest. Ways to help:
 
-## Reportar compatibilidad de apps
-¿Probaste una app y clona bien (o mal)? Abre un issue con la plantilla
-"Compatibilidad de una app". Con eso mantenemos la [tabla de compatibilidad](docs/COMPATIBILITY.md).
+## Report app compatibility
+Tried an app and it clones well (or badly)? Open an issue with the
+"App compatibility" template. That feeds the [compatibility table](docs/COMPATIBILITY.md).
 
-## Aportar una "receta"
-Puedes enseñarle a AppCloner cómo aislar una app sin recompilar: añade una receta
-JSON en `appcloner/assets/recipes/` (mira `example.json`). Formato:
+## Add a "recipe"
+You can teach AppCloner how to isolate an app without recompiling: add a JSON
+recipe under `appcloner/assets/recipes/` (see `example.json`). Format:
 
 ```json
 { "recipes": [ {
-  "key": "miapp", "name": "Mi App",
-  "matches": ["miapp"],
+  "key": "myapp", "name": "My App",
+  "matches": ["myapp"],
   "extra_args": ["--user-data-dir={DIR}"],
   "env_redirect": ["APPDATA", "LOCALAPPDATA"],
   "reliability": "media",
-  "note": "Explica el método."
+  "note": "Explain the method."
 } ] }
 ```
 
-Los usuarios también pueden poner recetas en `data/recipes.json` (junto a sus datos).
+`matches` are exe names without extension or path, lowercase. Users can also drop
+recipes in `data/recipes.json` (next to their data).
 
-## Código
+## Code
 1. `pip install -r requirements.txt pytest ruff`
-2. Ejecuta la app desde fuente: `python -m appcloner`
-3. Antes de un PR: `ruff check appcloner tests` y `pytest -q` en verde.
-4. Estilo: español en comentarios/UI (con traducciones), líneas ~110, sin dependencias
-   pesadas nuevas sin comentarlo antes.
+2. Run from source: `python -m appcloner`
+3. Before a PR: `ruff check appcloner tests` and `pytest -q` must pass.
+4. Keep it dependency-light; discuss any new heavy dependency first.
 
-## Traducciones
-Las cadenas de la interfaz son claves en español. Cada idioma vive en
-`appcloner/assets/i18n/<código>.json`. Para añadir un idioma, crea su JSON con las
-mismas claves y regístralo en `appcloner/core/i18n.py` (`LANGS`).
+## Translations
+UI strings are Spanish keys mapped per language in
+`appcloner/assets/i18n/<code>.json`. To add a language, create its JSON with the
+same keys and register it in `appcloner/core/i18n.py` (`LANGS`).
 
-## Compilar el .exe
-`build.bat` (requiere `pip install pyinstaller`). Sale en `dist/AppCloner.exe`.
+## Build the .exe
+`build.bat` (needs `pip install pyinstaller`). Output: `dist/AppCloner.exe`.
+
+## License
+By contributing you agree your contribution is licensed under the project
+[LICENSE](LICENSE) (free to use, no resale; EazyHood remains the owner).

@@ -1,37 +1,41 @@
 # Changelog
 
-## v3.0.0
-Gran ampliación con 24 áreas de mejora.
+## v3.1.0
+- Refreshed visual design: soft card shadows, gradient rails, gradient title
+  underline, subtle gradient background, crisp icons, richer avatars.
+- Default UI language is now English (still switchable to 5 more languages).
+- "Support the project" button and donation links.
 
-- Aislamiento: modo Sandboxie-Plus, lanzar bajo otra cuenta de Windows (runas),
-  y verificador de aislamiento real por clon.
-- Interfaz: tercera vista (iconos), grupos con cabeceras, multiselección con
-  acciones en lote, y menú contextual del clon muy ampliado.
-- Primer uso: asistente de bienvenida que detecta apps y crea clones sugeridos.
-- Accesibilidad: escala de la interfaz, alto contraste, reducir animaciones,
-  color de acento de Windows.
-- Facilidad: menú "Clonar con AppCloner" en el Explorador, papelera con
-  restaurar (retención configurable), búsqueda global.
-- Automatización: perfiles de arranque (grupos de clones), programar aperturas
-  (Programador de tareas), acciones al cerrar, CLI (`--launch`, `--profile`, `--clone`).
-- Integración con Windows: icono en la bandeja, notificaciones nativas, monitores.
-- Fiabilidad: registro de eventos, copia de respaldo de `clones.json` y recuperación.
-- Seguridad: PIN de acceso por clon, cifrado del perfil con EFS, clon invitado (efímero).
-- Almacenamiento: tamaño en disco por clon, limpiar caché, aviso de límite.
-- Copias de seguridad: exportar/restaurar un clon con su sesión en `.acbackup`.
-- Auto-actualización: aviso cuando hay una nueva release en GitHub.
-- Distribución: instalador Inno Setup, manifiesto winget, hook de firma de código.
-- Monitoreo: RAM y nº de procesos por clon, tiempo de uso total.
-- Ventanas: abrir en un monitor concreto, recordar posición/tamaño.
-- Red: proxy y user-agent por clon (navegadores).
-- Plantillas: crea clones desde una configuración base; guardar clon como plantilla.
-- Organización: grupos, archivar, reordenar.
-- Calidad: tests con pytest, CI de GitHub Actions, ruff.
-- Comunidad: recetas de compatibilidad aportables, plantillas de issues.
+## v3.0.0
+Big expansion across 24 improvement areas.
+
+- Isolation: Sandboxie-Plus mode, launch under another Windows account, and a
+  real per-clone isolation checker.
+- UI: third view (icons), groups with headers, multi-select with bulk actions,
+  and a much larger clone context menu.
+- First run: welcome wizard that detects apps and creates suggested clones.
+- Accessibility: UI scale, high contrast, reduce motion, Windows accent color.
+- Ease: "Clone with AppCloner" in File Explorer, Trash with restore.
+- Automation: launch profiles, scheduled openings (Task Scheduler), on-close
+  actions, CLI (`--launch`, `--profile`, `--clone`).
+- Windows integration: system tray, native notifications, monitors.
+- Reliability: event log, config backup and recovery.
+- Security: per-clone PIN, EFS profile encryption, guest (ephemeral) clone.
+- Storage: per-clone disk size, clear cache, limit warning.
+- Backups: export/restore a clone with its session as `.acbackup`.
+- Auto-update: notice when a new GitHub release exists.
+- Distribution: Inno Setup installer, winget manifest, code-signing hook.
+- Monitoring: RAM and process count per clone, total usage time.
+- Windows: open on a specific monitor, remember window position/size.
+- Network: proxy and user-agent per clone (browsers).
+- Templates: create clones from a base config; save a clone as a template.
+- Organization: groups, archive, reorder.
+- Quality: pytest tests, GitHub Actions CI, ruff.
+- Community: shareable compatibility recipes, issue templates.
 
 ## v2.0.0
-Rediseño profesional (tema claro/oscuro/sistema), ~25 funciones, arreglo de
-"a veces no abren", 6 idiomas y soporte para apps de la Microsoft Store (Claude).
+Professional redesign (light/dark/system theme), ~25 features, "sometimes won't
+open" fix, 6 languages, and Microsoft Store app support (Claude).
 
 ## v1.0.0
-Primera versión: clonado por carpeta/flags, UI oscura, empaquetado a .exe.
+First version: folder/flag cloning, dark UI, packaged .exe.

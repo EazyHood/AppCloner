@@ -1,5 +1,5 @@
-name: Compatibilidad de una app / App compatibility
-description: Cuenta si una app se clona bien o mal (ayuda a la tabla de compatibilidad)
+name: App compatibility
+description: Tell us how an app clones (helps the compatibility table)
 labels: [compatibility]
 body:
   - type: input
@@ -12,16 +12,16 @@ body:
   - type: dropdown
     id: result
     attributes:
-      label: ¿Se clona bien? / Does it clone well?
+      label: Does it clone well?
       options:
-        - Sí, aislamiento perfecto (carpeta)
-        - Sí, pero solo con Sandboxie / otra cuenta
-        - Parcial (algunas cosas se comparten)
-        - No se puede clonar
+        - Yes, perfect isolation (folder)
+        - Yes, but only with Sandboxie / another account
+        - Partial (some things are shared)
+        - Cannot be cloned
     validations:
       required: true
   - type: textarea
     id: notes
     attributes:
-      label: Detalles / Notes
-      description: Método usado, flags, qué observaste. Si sabes la receta, pega el JSON.
+      label: Notes
+      description: Method used, flags, what you observed. If you know the recipe, paste the JSON.
