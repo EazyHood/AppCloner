@@ -1,0 +1,25 @@
+[project]
+name = "appcloner"
+version = "3.0.0"
+description = "Clonador de apps para Windows con sesiones independientes"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "EazyHood" }]
+dependencies = ["customtkinter>=5.2.2", "pillow>=10.0", "pystray>=0.19"]
+
+[project.urls]
+Homepage = "https://github.com/EazyHood/AppCloner"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+exclude = ["build", "dist"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+ignore = ["E402", "E501", "E701", "E702", "E722", "E741"]
