@@ -1,0 +1,11 @@
+# Python
+__pycache__/
+*.pyc
+
+# Compilacion (PyInstaller)
+build/
+dist/
+*.spec
+
+# Datos locales del usuario (clones, sesiones, iconos cacheados)
+data/
