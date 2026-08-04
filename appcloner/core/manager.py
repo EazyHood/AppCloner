@@ -4,17 +4,22 @@ papelera, estadisticas, seguridad y utilidades."""
 from __future__ import annotations
 
 import subprocess
+import threading
 from datetime import datetime, timezone
+from pathlib import Path
 
 from . import (
     appscan,
     backup,
     icons,
     launcher,
+    links,
     logs,
+    schedule,
     security,
     shortcuts,
     stats,
+    strategies,
     trash,
     verify,
     winextra,
@@ -26,12 +31,60 @@ from .profiles import LaunchProfile, ProfileStore
 from .templates import Template, TemplateStore, clone_from_template
 
 
+def _cache_dirs_under(root, names: set, max_depth: int = 3) -> list:
+    """Carpetas de cache dentro de `root`, sin entrar en enlaces.
+
+    Se acota la profundidad: un `rglob('*')` sobre el perfil de un Chromium recorre
+    decenas de miles de entradas cada vez que se cierra un clon.
+    """
+    out = []
+
+    def walk(folder, depth):
+        if depth > max_depth:
+            return
+        try:
+            entries = list(folder.iterdir())
+        except OSError:
+            return
+        for e in entries:
+            try:
+                if not e.is_dir() or links.is_link(e):
+                    continue
+                if e.name.lower() in names:
+                    out.append(e)
+                else:
+                    walk(e, depth + 1)
+            except OSError:
+                continue
+
+    walk(root, 0)
+    return out
+
+
+def _chromium_profiles(profile_root) -> list:
+    """Subcarpetas de perfil de un Chromium: Default, Profile 1, Profile 2..."""
+    try:
+        if not profile_root.is_dir():
+            return []
+        return [d for d in profile_root.iterdir()
+                if d.is_dir() and (d.name == "Default" or d.name.startswith("Profile "))]
+    except OSError:
+        return []
+
+
 class Manager:
     def __init__(self) -> None:
         self.store = CloneStore()
         self.templates = TemplateStore()
         self.profiles = ProfileStore()
         self._procs: dict[str, subprocess.Popen] = {}
+        # Diagnostico y avisos del ultimo arranque, por clon. Los rellena el hilo
+        # que vigila el arranque y los consume la UI cuando pregunta.
+        self._messages: dict[str, str] = {}
+        self._notes: dict[str, list[str]] = {}
+        # Procesos adicionales de un mismo clon (reaperturas que no cedieron a la
+        # instancia viva). Se rastrean para poder detenerlos.
+        self._extra: dict[str, list] = {}
 
     # --- clones ---
     @property
@@ -47,18 +100,30 @@ class Manager:
         clone.notes = notes or ""
         clone.tags = list(tags or [])
         clone.extra_env = dict(extra_env or {})
-        clone.icon = icons.extract_exe_icon(target)
+        # El icono se saca del ejecutable REAL: si se saca del stub o del Update.exe
+        # de Squirrel, el clon acaba con el icono del actualizador o sin ninguno.
+        clone.icon = self._icon_for(clone.target)
         logs.log("create", clone.target, clone.name)
         return self.store.add(clone)
 
+    @staticmethod
+    def _icon_for(target: str) -> str | None:
+        from . import target as target_mod
+        return icons.extract_exe_icon(target_mod.resolve_exe(target))
+
     def add_clone(self, clone: Clone) -> Clone:
-        if not clone.icon:
-            clone.icon = icons.extract_exe_icon(clone.target)
+        if not clone.icon or not Path(clone.icon).exists():
+            clone.icon = self._icon_for(clone.target)
         return self.store.add(clone)
 
     def save(self, clone: Clone) -> None:
-        if not clone.icon:
-            clone.icon = icons.extract_exe_icon(clone.target)
+        # `strategies.resolve` esta cacheada por ruta y toca el disco. Si el usuario
+        # acaba de reubicar la app, la estrategia vieja seguiria en la cache.
+        strategies.forget_cached()
+        # Un icono cacheado que ya no existe (config importada de otra maquina,
+        # copia restaurada) dejaba la tarjeta con el avatar de letra para siempre.
+        if not clone.icon or not Path(clone.icon).exists():
+            clone.icon = self._icon_for(clone.target)
         self.store.update(clone)
 
     def duplicate(self, clone: Clone) -> Clone | None:
@@ -77,10 +142,17 @@ class Manager:
         # y el movimiento a la papelera fallaria (arriesgando la sesion).
         if self.is_running(clone.id):
             self.terminate(clone)
+            # taskkill vuelve antes de que el proceso muera de verdad. Sin esperar,
+            # el movimiento a la papelera choca con los archivos aun bloqueados.
+            self._await_exit(clone)
         self._procs.pop(clone.id, None)
+        self._messages.pop(clone.id, None)
+        self._notes.pop(clone.id, None)
         shortcuts.remove(clone.shortcut_path)
         shortcuts.remove(clone.start_menu_path)
         shortcuts.remove(clone.startup_path)
+        # Una tarea programada que sobrevive al clon lanza un error cada dia a su hora.
+        schedule.unschedule_clone(clone.id)
         logs.log("delete", clone.target, clone.name)
         if to_trash:
             moved = trash.send_to_trash(asdict(clone))
@@ -90,6 +162,18 @@ class Manager:
                 logs.log("trash_incomplete", clone.target, clone.name)
         else:
             self.store.remove(clone.id, delete_data=delete_data)
+
+    @staticmethod
+    def _await_exit(clone: Clone, seconds: float = 4.0) -> None:
+        """Espera a que el proceso del clon desaparezca de verdad."""
+        import time
+        pid = clone.last_pid
+        if not pid:
+            return
+        waited = 0.0
+        while waited < seconds and winproc.pid_alive(pid):
+            time.sleep(0.2)
+            waited += 0.2
 
     # --- papelera ---
     def trash_list(self) -> list[dict]:
@@ -101,6 +185,7 @@ class Manager:
             return None
         kwargs = {k: data[k] for k in Clone.__dataclass_fields__ if k in data}
         clone = Clone(**kwargs)
+        clone.icon = self._icon_for(clone.target)
         return self.store.add(clone)
 
     def trash_purge(self, days: int = 30) -> int:
@@ -141,23 +226,65 @@ class Manager:
                password: str | None = None) -> None:
         already = self.is_running(clone.id)
         prev_pid = clone.last_pid
+        prev_target = clone.target
         if self.needs_password(clone):
             launcher.launch_as_account(clone, clone.run_account, password or "")
             self._procs.pop(clone.id, None)
         else:
-            proc = launcher.launch(clone, full_sandbox=full_sandbox)
+            outcome = launcher.launch(clone, full_sandbox=full_sandbox)
             if already:
                 # Relanzar un clon ya abierto: los navegadores/Electron hacen
                 # "handoff" a la instancia viva y este proceso muere al instante.
                 # No sobrescribir el rastreo, o el poll creeria que se cerro y
                 # (si es efimero) borraria la sesion mientras la app sigue abierta.
                 clone.last_pid = prev_pid
+                # Pero el proceso recien lanzado hay que seguirlo igual: si NO cede
+                # y se queda vivo (la app si admitia otra instancia), antes quedaba
+                # huerfano y ni 'Detener' ni 'Cerrar todos' lo alcanzaban.
+                self._extra.setdefault(clone.id, []).append(outcome)
+                self._watch(clone, outcome)
             else:
-                self._procs[clone.id] = proc
+                if outcome.proc is not None:
+                    self._procs[clone.id] = outcome.proc
+                else:
+                    # Activada por AUMID: no hay objeto de proceso, solo el PID.
+                    self._procs.pop(clone.id, None)
+                self._watch(clone, outcome)
+            # Si el destino se reapunto (stub de Squirrel, version nueva), el icono
+            # cacheado era del ejecutable viejo: hay que rehacerlo.
+            if clone.target != prev_target:
+                self.refresh_icon(clone)
+            if outcome.warnings:
+                self._notes[clone.id] = outcome.warnings
         clone.usage_count = (clone.usage_count or 0) + 1
         clone.launched_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         logs.log("launch", getattr(clone, "launch_mode", "normal"), clone.name)
         self.store.update(clone)
+
+    def _watch(self, clone: Clone, outcome) -> None:
+        """Vigila el arranque en segundo plano y guarda el diagnostico.
+
+        No se espera en el hilo de la interfaz: un clon que tarda en abrirse
+        congelaria la ventana. La UI recoge el resultado con `check_launch()` unos
+        segundos despues, que es cuando ya se sabe si la app se mantuvo abierta.
+        """
+        if outcome.message:
+            self._messages[clone.id] = outcome.message
+            return
+
+        def work():
+            try:
+                msg = launcher.watch_outcome(clone, outcome)
+            except Exception:
+                return
+            if msg:
+                self._messages[clone.id] = msg
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def launch_notes(self, clone: Clone) -> list[str]:
+        """Avisos del ultimo lanzamiento. Se consumen una vez (no se repiten)."""
+        return self._notes.pop(clone.id, [])
 
     def launch_profile(self, profile: LaunchProfile) -> int:
         n = 0
@@ -200,17 +327,78 @@ class Manager:
             self.store.update(clone)
 
     def check_launch(self, clone: Clone) -> str | None:
-        proc = self._procs.get(clone.id)
-        if proc is None:
-            return None
-        code = proc.poll()
-        if code is None or code == 0:
-            return None
+        """Diagnostico del ultimo arranque, o None si fue bien. Se consume una vez.
+
+        Antes esto solo miraba `poll()` y descartaba el codigo 0, con lo que el caso
+        mas comun de todos —la app cede a una instancia ya abierta y sale con 0— se
+        veia como exito y el clon simplemente no aparecia. Ahora el veredicto lo
+        calcula `health` con el codigo de salida y con los procesos vivos.
+        """
+        return self._messages.pop(clone.id, None)
+
+    def repair(self, clone: Clone) -> list[str]:
+        """Revisa y arregla un clon. Devuelve la lista de lo que hizo, para mostrarla.
+
+        Reune en una sola accion los tres fallos que mas se notaban: el clon que no
+        abre porque su ruta apunta a un lanzador o a una version que ya no existe, el
+        icono que no es el de la app, y el acceso directo que quedo desfasado.
+        """
+        from . import target as target_mod
         from .i18n import tr
-        return tr("«{name}» se cerro nada mas abrir (codigo {code}).\n\n"
-                  "Puede que ya estuviera abierta, que la app impida dos instancias, "
-                  "o que necesite otra configuracion. Revisa la ficha del clon.").format(
-                      name=clone.name, code=code)
+
+        done: list[str] = []
+        strategies.forget_cached()
+
+        res = target_mod.resolve(clone.target)
+        if not res.exists:
+            done.append(tr("No se encuentra el ejecutable de la app. Usa «Reubicar "
+                           "app» y elige el .exe otra vez."))
+            return done
+        if res.changed:
+            clone.target = res.exe
+            done.append(tr("Ruta corregida: ahora apunta al ejecutable real de la app "
+                           "({reason}).").format(reason=res.reason))
+
+        aviso = target_mod.looks_like_launcher(res.exe)
+        if aviso:
+            done.append(aviso)
+
+        before = clone.icon
+        clone.icon = self._icon_for(clone.target)
+        if clone.icon and clone.icon != before:
+            done.append(tr("Icono vuelto a extraer de la app."))
+        elif not clone.icon:
+            done.append(tr("No se pudo sacar el icono de la app; se usara el avatar "
+                           "con su inicial."))
+
+        if clone.shortcut_path or clone.start_menu_path or clone.startup_path:
+            self.sync_all_shortcuts(clone)
+            done.append(tr("Accesos directos regenerados con el icono correcto."))
+
+        done.append(tr("Metodo de aislamiento: {name}.").format(name=clone.strategy.name))
+        if res.packaged:
+            done.append(tr("Es una app de la Microsoft Store: se abrira por su "
+                           "identidad de paquete para no perder capacidades."))
+
+        st, why = verify.state(clone)
+        if st == verify.SHARED:
+            done.append(tr("Atencion: {why}").format(why=why))
+
+        self.store.update(clone)
+        logs.log("repair", clone.target, clone.name)
+        return done
+
+    def refresh_icon(self, clone: Clone) -> None:
+        """Vuelve a extraer el icono del destino actual y lo persiste."""
+        from . import target as target_mod
+        exe = target_mod.resolve_exe(clone.target)
+        icons.invalidate(exe)
+        strategies.forget_cached()
+        clone.icon = icons.extract_exe_icon(exe)
+        self.store.update(clone)
+        # Los accesos directos llevan el icono dentro: hay que regenerarlos.
+        if clone.shortcut_path or clone.start_menu_path or clone.startup_path:
+            self.sync_all_shortcuts(clone)
 
     def is_running(self, clone_id: str) -> bool:
         proc = self._procs.get(clone_id)
@@ -237,6 +425,12 @@ class Manager:
         pid = proc.pid if proc else clone.last_pid
         self.remember_window_bounds(clone)
         winproc.terminate(pid)
+        # Y los procesos extra de las reaperturas que no cedieron: sin esto,
+        # 'Detener' cerraba una ventana del clon y dejaba las demas abiertas.
+        for extra in self._extra.pop(clone.id, []):
+            other = getattr(extra, "pid", None)
+            if other and other != pid:
+                winproc.terminate(other)
         logs.log("stop", "", clone.name)
         self._on_closed(clone)
 
@@ -252,11 +446,36 @@ class Manager:
                 pass
             clone.launched_at = ""
         clone.last_pid = None   # el clon se cerro: no arrastrar un PID que Windows reciclara
-        if clone.ephemeral or clone.on_close == "wipe_session":
+        wipes = clone.ephemeral or clone.on_close == "wipe_session"
+        # En modo "otra cuenta de Windows" no se puede saber si la app sigue viva:
+        # los procesos de otra cuenta no se pueden consultar desde aqui. Borrar la
+        # sesion a ciegas ahi seria destruir datos en uso, asi que no se borra.
+        if (wipes or clone.on_close == "wipe_cache") and self.needs_password(clone):
+            logs.log("wipe_skipped_account", clone.target, clone.name)
+            self.store.update(clone)
+            return
+        if (wipes or clone.on_close == "wipe_cache") and self._app_still_alive(clone):
+            # Salvavidas contra la peor perdida de datos posible: creer que el clon
+            # se cerro y borrarle la sesion con la app abierta delante. Pasa cuando
+            # el proceso rastreado muere pero la app sigue viva (un stub que relanza,
+            # una cesion a otra instancia). Si queda algun proceso de esa app, no se
+            # toca nada. Puede quedarse una sesion efimera sin borrar si tienes la
+            # app original abierta: preferible a destruir datos en uso.
+            logs.log("wipe_skipped", clone.target, clone.name)
+            self.store.update(clone)
+            return
+        if wipes:
             self.store.wipe_profile(clone.id)
         elif clone.on_close == "wipe_cache":
             self.clear_cache(clone)
         self.store.update(clone)
+
+    def _app_still_alive(self, clone: Clone) -> bool:
+        """True si queda algun proceso del ejecutable de este clon en marcha."""
+        try:
+            return bool(winproc.pids_for_image(clone.target))
+        except Exception:
+            return True          # ante la duda, NO borrar
 
     def reconcile_usage(self) -> None:
         """Detecta clones que dejaron de correr y cierra su contabilidad."""
@@ -297,9 +516,12 @@ class Manager:
         self.store.save()
         return total
 
-    # nombres de carpeta de cache que es seguro borrar dentro de AppData/Local.
-    _CACHE_NAMES = {"cache", "code cache", "gpucache", "crashdumps", "crashpad",
-                    "cachestorage", "service worker"}
+    # Nombres de carpeta que es seguro borrar dentro de AppData/Local. Se quitaron
+    # 'service worker' y 'cachestorage': suenan a cache pero guardan el registro de
+    # los service workers y el almacen de las apps web, y borrarlos desloguea de las
+    # PWA y pierde datos offline. Aqui solo entra lo que se regenera solo.
+    _CACHE_NAMES = {"cache", "code cache", "gpucache", "shadercache",
+                    "grshadercache", "dawncache", "crashdumps", "crashpad"}
 
     def clear_cache(self, clone: Clone) -> int:
         """Borra carpetas de cache tipicas dentro del perfil. Devuelve MB liberados.
@@ -307,23 +529,35 @@ class Manager:
         NO borra AppData/Local entero: para clones nativos esa carpeta es el
         almacen de datos persistente (SQLite, IndexedDB, tokens), no cache, y
         borrarla al cerrar destruiria la sesion.
+
+        Tampoco se toca nada con el clon abierto: vaciarle la cache a un Chromium en
+        marcha le corrompe el perfil.
         """
         import shutil
+        if self.is_running(clone.id) or self._app_still_alive(clone):
+            return 0
         freed = 0
         root = clone.profile_dir
-        targets = [root / rel for rel in (
-            "profile/Default/Cache", "profile/Default/Code Cache",
-            "profile/Default/GPUCache", "profile/GPUCache", "Temp")]
+        # Chromium numera los perfiles (Default, Profile 1...) y ademas guarda cache
+        # fuera de Default: apuntar solo a 'Default' dejaba casi todo sin limpiar.
+        targets = [root / "Temp"]
+        prof = root / "profile"
+        for sub in ("Cache", "Code Cache", "GPUCache", "ShaderCache", "GrShaderCache",
+                    "DawnCache", "component_crx_cache"):
+            targets.append(prof / sub)
+            for prof_dir in _chromium_profiles(prof):
+                targets.append(prof_dir / sub)
         # Ademas, subcarpetas *cache* conocidas dentro de AppData/Local (un nivel).
         local = root / "AppData" / "Local"
         if local.exists():
             try:
                 for app_dir in local.iterdir():
-                    if not app_dir.is_dir():
+                    # Nunca entrar en un junction: apunta a la instalacion REAL de la
+                    # app y ahi dentro no hay cache del clon que limpiar.
+                    if not app_dir.is_dir() or links.is_link(app_dir):
                         continue
-                    for sub in app_dir.rglob("*"):
-                        if sub.is_dir() and sub.name.lower() in self._CACHE_NAMES:
-                            targets.append(sub)
+                    for sub in _cache_dirs_under(app_dir, self._CACHE_NAMES):
+                        targets.append(sub)
             except OSError:
                 pass
         for d in targets:
@@ -359,13 +593,15 @@ class Manager:
     def restore_backup(self, path) -> Clone | None:
         c = backup.restore_clone(path, self.store)
         if c:
+            c.icon = self._icon_for(c.target)   # el del zip era de la otra maquina
+            self.store.update(c)
             logs.log("restore", str(path), c.name)
         return c
 
     # --- plantillas ---
     def create_from_template(self, template: Template, name: str) -> Clone:
         clone = clone_from_template(template, name)
-        clone.icon = icons.extract_exe_icon(clone.target)
+        clone.icon = self._icon_for(clone.target)
         return self.store.add(clone)
 
     # --- utilidades ---

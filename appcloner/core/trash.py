@@ -11,7 +11,7 @@ import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import paths
+from . import links, paths
 
 
 def _trash_dir() -> Path:
@@ -42,6 +42,10 @@ def send_to_trash(clone_dict: dict) -> bool:
     profile = paths.profile_path(cid)
     if not profile.exists():
         return True
+    # Los junctions hacia la instalacion real de la app se quitan antes de mover:
+    # `shutil.copytree` copiaria su CONTENIDO y la papelera acabaria guardando el
+    # programa completo. Se recrean solos al volver a lanzar el clon.
+    links.remove_all(profile)
     try:
         shutil.move(str(profile), str(dest / "profile"))
         return True
@@ -51,7 +55,11 @@ def send_to_trash(clone_dict: dict) -> bool:
     try:
         shutil.copytree(profile, dest / "profile", dirs_exist_ok=True)
     except (OSError, shutil.Error):
-        return False   # ni mover ni copiar: se preserva el perfil original intacto
+        # Ni mover ni copiar. Se preserva el perfil original intacto y se limpia la
+        # copia a medias: si se quedara ahi, un "restaurar" posterior sobrescribiria
+        # la sesion buena con una incompleta.
+        shutil.rmtree(dest / "profile", ignore_errors=True)
+        return False
     shutil.rmtree(profile, ignore_errors=True)
     return True
 
@@ -83,16 +91,38 @@ def restore(clone_id: str) -> dict | None:
     except (OSError, json.JSONDecodeError):
         return None
     prof_backup = d / "profile"
+    restored = True
     if prof_backup.exists():
         target = paths.profile_path(clone_id)
         target.parent.mkdir(parents=True, exist_ok=True)
+        # Antes se borraba el destino y luego se movia; si el move fallaba, el error
+        # se tragaba y a continuacion se borraba la papelera: la sesion desaparecia
+        # de los dos sitios. Ahora el destino existente se aparta a un lado y solo se
+        # descarta cuando la restauracion ha ido bien.
+        aside = None
         if target.exists():
-            shutil.rmtree(target, ignore_errors=True)
+            aside = target.with_name(target.name + ".prev")
+            shutil.rmtree(aside, ignore_errors=True)
+            try:
+                target.rename(aside)
+            except OSError:
+                shutil.rmtree(target, ignore_errors=True)
+                aside = None
         try:
             shutil.move(str(prof_backup), str(target))
         except (OSError, shutil.Error):
-            pass
-    shutil.rmtree(d, ignore_errors=True)
+            restored = False
+            if aside is not None:
+                try:
+                    aside.rename(target)          # deshacer: se recupera lo que habia
+                except OSError:
+                    pass
+        if restored and aside is not None:
+            shutil.rmtree(aside, ignore_errors=True)
+
+    # La copia de la papelera solo se borra si la sesion llego a su sitio.
+    if restored:
+        shutil.rmtree(d, ignore_errors=True)
     return meta.get("clone")
 
 

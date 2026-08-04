@@ -82,6 +82,48 @@ def pid_matches(pid: int | None, target: str | None) -> bool:
     return os.path.basename(img).lower() == os.path.basename(target).lower()
 
 
+def pids_for_image(exe: str | None, exclude: int | None = None) -> list[int]:
+    """PIDs cuyo ejecutable tiene el mismo nombre de archivo que `exe`.
+
+    Sirve para distinguir dos situaciones que se parecen mucho: un clon que MURIO
+    al arrancar y un clon que CEDIO a una instancia ya viva (patron de instancia
+    unica: la app pasa sus argumentos al proceso existente y termina con codigo 0).
+    Si tras salir con 0 hay otro proceso de la misma imagen, fue una cesion.
+    """
+    if not exe or sys.platform != "win32":
+        return []
+    name = os.path.basename(exe).lower()
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        psapi = ctypes.windll.psapi
+        count = 1024
+        while True:
+            arr = (wintypes.DWORD * count)()
+            needed = wintypes.DWORD()
+            if not psapi.EnumProcesses(ctypes.byref(arr), ctypes.sizeof(arr),
+                                       ctypes.byref(needed)):
+                return []
+            if needed.value < ctypes.sizeof(arr):
+                total = needed.value // ctypes.sizeof(wintypes.DWORD)
+                break
+            count *= 2                      # el buffer se lleno: puede faltar alguno
+            if count > 65536:
+                return []
+        out = []
+        for i in range(total):
+            pid = arr[i]
+            if not pid or pid == exclude:
+                continue
+            img = process_image(pid)
+            if img and os.path.basename(img).lower() == name:
+                out.append(pid)
+        return out
+    except Exception:
+        return []
+
+
 def terminate(pid: int | None) -> bool:
     """Termina el proceso (y su arbol de hijos) por PID. True si lo intento."""
     if not pid or sys.platform != "win32":

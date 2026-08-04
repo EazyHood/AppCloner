@@ -1,8 +1,22 @@
 """Accesos directos: crea un .lnk por clon que lo lanza directamente.
 
 El acceso directo ejecuta `pythonw -m appcloner --launch <id>` (o el exe
-empaquetado), de modo que hacer doble clic abre ese clon aislado sin pasar por
-el gestor. Se usa WScript.Shell via PowerShell para no depender de pywin32.
+empaquetado), de modo que hacer doble clic abre ese clon aislado sin pasar por el
+gestor. Se usa WScript.Shell via PowerShell para no depender de pywin32.
+
+Dos cosas que hacian que un clon no se pareciese a su app en el escritorio:
+
+1. **El icono acababa siendo el del lanzador.** El .lnk apunta a AppCloner.exe (o a
+   pythonw.exe), y el icono cacheado de la app es un PNG. Como Windows no acepta un
+   PNG en IconLocation, el codigo caia a un respaldo... que era el propio destino
+   del .lnk, es decir el lanzador. Resultado: todos los accesos directos con el
+   icono de Python o de AppCloner. Ahora se genera un **.ico multi-resolucion** con
+   el icono real de la app (mas el punto de color del clon) y se apunta ahi.
+
+2. **Todos los clones compartian un boton en la barra de tareas.** Windows agrupa
+   las ventanas por AppUserModelID; sin uno propio, dos clones de la misma app caen
+   en el mismo boton con un solo icono. Al fijar `System.AppUserModel.ID` en el .lnk,
+   cada clon obtiene su sitio, su icono y su lista de saltos.
 """
 from __future__ import annotations
 
@@ -11,10 +25,19 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import paths, syscmd
+from . import icons, paths, syscmd
 from .model import Clone
 
 NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
+
+# Propiedad del shell que fija el AppUserModelID de un acceso directo.
+# {9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3} es FMTID_AppUserModel; 5 es su PID_ID.
+_AUMID_PROPERTY = "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3},5"
+
+
+def aumid_for(clone: Clone) -> str:
+    """AppUserModelID propio del clon (asi la barra de tareas no los agrupa)."""
+    return f"EazyHood.AppCloner.{clone.id}"
 
 
 def _launcher_command(clone_id: str) -> tuple[str, str, str]:
@@ -29,6 +52,23 @@ def _launcher_command(clone_id: str) -> tuple[str, str, str]:
     return exe, f'-m appcloner --launch {clone_id}', project
 
 
+def icon_location(clone: Clone) -> str:
+    """Archivo de icono para el .lnk: un .ico de verdad con el icono de la app.
+
+    Se prefiere el .ico generado (nitido en todos los tamanos y con el color del
+    clon). Si no se pudiera generar, se usa el .exe de LA APP —nunca el lanzador—
+    para que al menos salga su icono.
+    """
+    from . import target as target_mod
+    exe = target_mod.resolve_exe(clone.target)
+    ico = icons.ico_for(exe, accent=clone.accent)
+    if ico:
+        return ico
+    if clone.icon and clone.icon.lower().endswith(".ico") and Path(clone.icon).exists():
+        return clone.icon
+    return exe if exe and Path(exe).exists() else ""
+
+
 def create_shortcut(clone: Clone, folder: Path | None = None) -> Path:
     """Crea/actualiza el .lnk del clon. Devuelve su ruta."""
     folder = folder or paths.shortcuts_dir()
@@ -39,13 +79,13 @@ def create_shortcut(clone: Clone, folder: Path | None = None) -> Path:
     lnk = folder / f"{safe} ({clone.id[:6]}).lnk"
 
     target, args, workdir = _launcher_command(clone.id)
-    icon = clone.icon if clone.icon and Path(clone.icon).exists() else clone.target
-
-    ps = _build_ps(str(lnk), target, args, workdir, icon, clone.name)
+    ps = _build_ps(str(lnk), target, args, workdir, icon_location(clone),
+                   clone.name, aumid_for(clone))
     subprocess.run(
         [syscmd.powershell(), "-NoProfile", "-NonInteractive", "-Command", ps],
-        check=True, capture_output=True, timeout=30, creationflags=NO_WINDOW,
+        check=True, capture_output=True, timeout=45, creationflags=NO_WINDOW,
     )
+    icons.refresh_shell_icons()
     return lnk
 
 
@@ -102,7 +142,8 @@ def _ps_quote(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
-def _build_ps(lnk: str, target: str, args: str, workdir: str, icon: str, desc: str) -> str:
+def _build_ps(lnk: str, target: str, args: str, workdir: str, icon: str, desc: str,
+              aumid: str) -> str:
     lines = [
         "$ws = New-Object -ComObject WScript.Shell",
         f"$s = $ws.CreateShortcut({_ps_quote(lnk)})",
@@ -112,10 +153,21 @@ def _build_ps(lnk: str, target: str, args: str, workdir: str, icon: str, desc: s
         f"$s.Description = {_ps_quote('AppCloner: ' + desc)}",
     ]
     if icon:
-        # .ico o exe -> Windows toma su primer icono; los .png no valen para .lnk,
-        # asi que si el icono cacheado es png se usa el exe destino.
-        icon_ref = icon if icon.lower().endswith((".ico", ".exe")) else target
-        if icon_ref:
-            lines.append(f"$s.IconLocation = {_ps_quote(icon_ref)}")
+        # Solo .ico y .exe valen como IconLocation; un .png no lo dibuja Windows.
+        if icon.lower().endswith((".ico", ".exe")):
+            lines.append(f"$s.IconLocation = {_ps_quote(icon)}")
     lines.append("$s.Save()")
+
+    # El AppUserModelID no se puede fijar con WScript.Shell: hay que escribir la
+    # propiedad del shell sobre el .lnk ya guardado. Si la API no esta disponible,
+    # el acceso directo sigue siendo valido (solo se pierde el agrupado propio).
+    lines += [
+        "try {",
+        "  $shell = New-Object -ComObject Shell.Application",
+        f"  $item = $shell.Namespace((Split-Path {_ps_quote(lnk)})).ParseName("
+        f"(Split-Path {_ps_quote(lnk)} -Leaf))",
+        f"  $link = $item.GetLink; $link.SetProperty({_ps_quote(_AUMID_PROPERTY)}, "
+        f"{_ps_quote(aumid)}); $link.Save()",
+        "} catch { }",
+    ]
     return "; ".join(lines)

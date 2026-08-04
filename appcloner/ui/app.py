@@ -890,6 +890,7 @@ class App(ctk.CTk):
         clone.monitor = r["monitor"]; clone.remember_window = r["remember_window"]
         clone.on_close = r["on_close"]; clone.disk_limit_mb = r["disk_limit_mb"]
         clone.ephemeral = r["ephemeral"]; clone.locked = r["locked"]
+        clone.isolate_webview2 = r["isolate_webview2"]
 
     def new_clone(self, preset=None):
         dlg = CloneDialog(self, preset=preset)
@@ -927,6 +928,24 @@ class App(ctk.CTk):
         clone.target = os.path.normpath(path); clone.icon = None
         self.manager.save(clone); self._safe_sync(self.manager.sync_all_shortcuts, clone)
         self._img_cache.clear(); self._toast(tr("Ruta de la app actualizada")); self.refresh()
+
+    def repair_clone(self, clone):
+        """Revisa el clon y arregla ruta, icono y accesos directos."""
+        def work():
+            try:
+                done = self.manager.repair(clone)
+            except Exception as exc:                       # nunca dejar la UI colgada
+                done = [tr("No se pudo revisar el clon: {error}").format(error=exc)]
+            self.after(0, lambda: finish(done))
+
+        def finish(done):
+            self._img_cache.clear()
+            self.refresh()
+            alert(self, tr("Revision de «{name}»").format(name=clone.name),
+                  "\n\n".join("• " + d for d in done))
+
+        self._toast(tr("Revisando «{name}»…").format(name=clone.name))
+        threading.Thread(target=work, daemon=True).start()
 
     def toggle_favorite(self, clone):
         clone.favorite = not clone.favorite; self.manager.save(clone); self.refresh()
@@ -1066,12 +1085,22 @@ class App(ctk.CTk):
         self.after(400, lambda: [c.refresh_running() for c in self.cards])
         self.after(1200, lambda: self.manager.apply_window(clone))
         self.after(1600, lambda: self._post_launch(clone))
+        # El diagnostico del arranque lo calcula un hilo que vigila unos segundos:
+        # se vuelve a preguntar mas tarde, cuando ya se sabe si la app se mantuvo.
+        self.after(6000, lambda: self._post_launch(clone, late=True))
 
-    def _post_launch(self, clone):
+    def _post_launch(self, clone, late: bool = False):
         msg = self.manager.check_launch(clone)
         if msg:
-            alert(self, tr("El clon no se mantuvo abierto"), msg)
-        if clone.disk_limit_mb and clone.profile_size_mb() > clone.disk_limit_mb:
+            alert(self, tr("Aviso al abrir el clon"), msg)
+        for note in self.manager.launch_notes(clone):
+            self._toast(note, theme.AMBER)
+        if late:
+            return
+        # Tamano cacheado: `profile_size_mb()` recorre el disco entero y aqui
+        # estamos en el hilo de la interfaz. Lo mantiene al dia el hilo de fondo.
+        size = self.manager.profile_size(clone, cached=True)
+        if clone.disk_limit_mb and size > clone.disk_limit_mb:
             self._toast(tr("«{name}» supera su limite de disco").format(name=clone.name), theme.AMBER)
 
     def terminate_clone(self, clone):
@@ -1103,6 +1132,7 @@ class App(ctk.CTk):
         m.add_command(label="  " + tr("Editar"), command=lambda: self.edit_clone(c))
         m.add_command(label="  " + tr("Duplicar"), command=lambda: self.duplicate_clone(c))
         m.add_command(label="  " + tr("Guardar como plantilla"), command=lambda: self.save_as_template(c))
+        m.add_command(label="  " + tr("Revisar y reparar"), command=lambda: self.repair_clone(c))
         m.add_command(label="  " + tr("Reubicar app (.exe)"), command=lambda: self.relocate_app(c))
         m.add_separator()
         m.add_command(label="  " + (tr("Quitar de favoritos") if c.favorite else tr("Marcar favorito")),

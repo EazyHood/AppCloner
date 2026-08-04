@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 
@@ -234,11 +235,22 @@ def _basename(target: str) -> str:
     return name
 
 
+# Archivos que delatan un runtime Chromium/Electron junto al ejecutable. Cuantos
+# mas se reconozcan, menos apps de Electron caen en la estrategia generica (que
+# redirige el entorno y NO aisla a un Chromium, porque este resuelve su carpeta de
+# perfil con SHGetKnownFolderPath y se salta las variables).
 _ELECTRON_MARKERS = (
     ("resources", "app.asar"),
     ("resources", "electron.asar"),
     ("resources", "default_app.asar"),
     ("chrome_100_percent.pak",),
+    ("chrome_200_percent.pak",),
+    ("resources.pak",),
+    ("icudtl.dat",),
+    ("v8_context_snapshot.bin",),
+    ("snapshot_blob.bin",),
+    ("libEGL.dll",),
+    ("vk_swiftshader.dll",),
 )
 
 
@@ -257,34 +269,33 @@ def _is_electron(target: str) -> bool:
 
 
 def squirrel_real_exe(target: str) -> str | None:
-    """Si `target` es el `Update.exe` de Squirrel, devuelve el .exe real mas nuevo.
+    """Ejecutable versionado real de una app Squirrel, o None.
 
-    Los accesos directos de Discord, GitHub Desktop y otras apps Squirrel apuntan
-    a `...\\<App>\\Update.exe`, no al ejecutable versionado `...\\app-x.y.z\\<App>.exe`.
-    Lanzar Update.exe abre el actualizador (no la app) y ademas se pierde la
-    deteccion de estrategia (cae en GENERIC y el clon compartiria la sesion real).
+    Se conserva aqui por compatibilidad; la implementacion (que cubre tanto el
+    `Update.exe` como el stub del mismo nombre que la app) vive en `target.py`,
+    donde se centralizo toda la resolucion de destinos.
     """
-    try:
-        p = Path(target)
-        if p.name.lower() != "update.exe":
-            return None
-        parent = p.parent
-        app_name = parent.name  # p. ej. 'Discord'
-        cands = [d / f"{app_name}.exe" for d in parent.glob("app-*")
-                 if (d / f"{app_name}.exe").exists()]
-        if cands:
-            newest = max(cands, key=lambda e: e.stat().st_mtime)
-            return str(newest)
-    except OSError:
-        pass
-    return None
+    from . import target as target_mod
+    return target_mod.squirrel_real_exe(target)
 
 
+@lru_cache(maxsize=512)
 def resolve(target: str) -> Strategy:
-    """Elige la estrategia para un ejecutable dado."""
+    """Elige la estrategia para un ejecutable dado.
+
+    Resuelve antes stubs y actualizadores de Squirrel: sin eso, un Electron cuyo
+    stub no delata su naturaleza caia en GENERIC y el clon compartia sesion con la
+    app original sin avisar de nada.
+
+    Se cachea porque `Clone.strategy` es una propiedad que la interfaz consulta al
+    dibujar cada tarjeta, y aqui se toca el disco.
+    """
     if not target:
         return GENERIC
-    real = squirrel_real_exe(target)
+    from . import target as target_mod
+    real = target_mod.squirrel_real_exe(target)
+    if not real and not Path(target).exists():
+        real = target_mod.repair_missing(target)
     if real:
         target = real
     base = _basename(target)
@@ -302,6 +313,11 @@ def resolve(target: str) -> Strategy:
     if _is_electron(target):
         return ELECTRON_GENERIC
     return GENERIC
+
+
+def forget_cached() -> None:
+    """Olvida las estrategias cacheadas (tras editar recetas o reubicar una app)."""
+    resolve.cache_clear()
 
 
 def strategy_by_key(key: str) -> Strategy:
