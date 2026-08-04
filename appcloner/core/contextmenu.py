@@ -37,7 +37,13 @@ def register() -> bool:
         return False
     try:
         import winreg
-        ico = paths.resource("appcloner/assets/appcloner.ico")
+        # En el exe onefile, los assets viven en sys._MEIPASS, una carpeta temporal
+        # que PyInstaller borra al cerrar: registrar ese icono lo deja roto para
+        # siempre. En modo empaquetado se usa el propio .exe como fuente del icono.
+        if getattr(sys, "frozen", False):
+            ico = f'"{sys.executable}",0'
+        else:
+            ico = paths.resource("appcloner/assets/appcloner.ico")
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, _KEY) as k:
             winreg.SetValueEx(k, None, 0, winreg.REG_SZ, "Clonar con AppCloner")
             winreg.SetValueEx(k, "Icon", 0, winreg.REG_SZ, ico)

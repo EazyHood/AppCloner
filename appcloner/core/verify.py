@@ -7,7 +7,15 @@ respete el aislamiento (rutas fijas, registro, o app de la Store sin --user-data
 """
 from __future__ import annotations
 
+import os
+
 from .model import Clone
+
+# Subcarpetas del perfil que cuentan como "datos reales" de la app. Se EXCLUYE
+# Temp: casi cualquier app respeta %TEMP% aunque resuelva su AppData real via
+# SHGetKnownFolderPath, asi que contar temporales daba falsos "aislado".
+_REAL_SUBDIRS = ("profile", os.path.join("AppData", "Roaming"),
+                 os.path.join("AppData", "Local"), "Home")
 
 
 def profile_file_count(clone: Clone) -> int:
@@ -15,10 +23,14 @@ def profile_file_count(clone: Clone) -> int:
     if not root.exists():
         return 0
     n = 0
-    for _dir, _dirs, files in __import__("os").walk(root):
-        n += len(files)
-        if n > 60:
-            break
+    for sub in _REAL_SUBDIRS:
+        d = root / sub
+        if not d.exists():
+            continue
+        for _dir, _dirs, files in os.walk(d):
+            n += len(files)
+            if n > 60:
+                return n
     return n
 
 

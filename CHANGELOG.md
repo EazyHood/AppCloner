@@ -6,6 +6,28 @@
 - Default UI language is now English (still switchable to 5 more languages).
 - "Support the project" button and donation links.
 
+### Hardening (bugs, data-loss and security)
+- Data safety: portable `.exe` now stores data in `%LOCALAPPDATA%\AppCloner`
+  (auto-migrated) so moving/updating the exe no longer loses clones; sending a
+  running clone to Trash no longer destroys its profile on a failed move;
+  profiles/templates/settings are written atomically with a `.bak` fallback.
+- Security: fixed a PowerShell command-injection via clone name in toast
+  notifications; restore now blocks zip-slip path traversal in backups; system
+  binaries (powershell/taskkill/cipher/schtasks) are invoked by absolute path;
+  the access PIN is now enforced on the CLI/shortcut launch path too.
+- Isolation: Sandboxie mode uses a separate box per clone; the "other Windows
+  account" mode uses the target account's own profile (no environment leak);
+  Discord/Squirrel shortcuts resolve to the real app exe; the isolation checker
+  no longer counts Temp files as proof of isolation.
+- Stability: the clone list is written under a lock (no more corruption from
+  background jobs racing the poll); process detection validates the PID's image
+  (no killing an unrelated process after PID reuse); disk-size scans run off the
+  UI thread; single-instance guard prevents two managers clobbering the store.
+- UX: clone cards respond to clicks across the whole card; Delete no longer fires
+  while typing in search; permanent Trash deletion asks for confirmation.
+- Packaging: version unified to 3.1.0 across pyproject/Inno/winget; CI smoke-tests
+  the built exe and publishes SHA256SUMS; dependency versions capped.
+
 ## v3.0.0
 Big expansion across 24 improvement areas.
 

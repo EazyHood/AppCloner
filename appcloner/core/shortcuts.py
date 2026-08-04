@@ -11,7 +11,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import paths
+from . import paths, syscmd
 from .model import Clone
 
 NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
@@ -34,14 +34,16 @@ def create_shortcut(clone: Clone, folder: Path | None = None) -> Path:
     folder = folder or paths.shortcuts_dir()
     folder.mkdir(parents=True, exist_ok=True)
     safe = "".join(c for c in clone.name if c not in '<>:"/\\|?*').strip() or clone.id
-    lnk = folder / f"{safe}.lnk"
+    # Incluir un fragmento del id: dos clones con el mismo nombre no se pisan el
+    # .lnk (antes el segundo sobrescribia al primero y borrar uno borraba ambos).
+    lnk = folder / f"{safe} ({clone.id[:6]}).lnk"
 
     target, args, workdir = _launcher_command(clone.id)
     icon = clone.icon if clone.icon and Path(clone.icon).exists() else clone.target
 
     ps = _build_ps(str(lnk), target, args, workdir, icon, clone.name)
     subprocess.run(
-        ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+        [syscmd.powershell(), "-NoProfile", "-NonInteractive", "-Command", ps],
         check=True, capture_output=True, timeout=30, creationflags=NO_WINDOW,
     )
     return lnk
@@ -51,7 +53,7 @@ def _desktop_dir() -> Path:
     """Carpeta real del Escritorio (soporta redireccion a OneDrive)."""
     try:
         r = subprocess.run(
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+            [syscmd.powershell(), "-NoProfile", "-NonInteractive", "-Command",
              "[Environment]::GetFolderPath('Desktop')"],
             capture_output=True, text=True, timeout=15, creationflags=NO_WINDOW)
         p = r.stdout.strip()

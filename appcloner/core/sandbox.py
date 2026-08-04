@@ -8,8 +8,12 @@ Spotify...). Requiere que el usuario lo tenga instalado; aqui solo se detecta su
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
 from functools import lru_cache
 from pathlib import Path
+
+NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 
 _CANDIDATES = [
     r"C:\Program Files\Sandboxie-Plus\Start.exe",
@@ -36,6 +40,36 @@ def find_start_exe() -> str | None:
 
 def is_available() -> bool:
     return find_start_exe() is not None
+
+
+def box_for(clone) -> str:
+    """Nombre de caja de Sandboxie para un clon.
+
+    Si el usuario fijo un nombre propio (distinto de DefaultBox) se respeta; en
+    caso contrario se usa una caja unica por clon. Dos clones en la MISMA caja
+    comparten archivos, registro y mutex virtuales: no estarian aislados entre
+    si (el mutex de instancia unica de Steam/Discord bloquearia el segundo).
+    """
+    box = (getattr(clone, "sandbox_box", "") or "").strip()
+    if box and box.lower() != "defaultbox":
+        return box
+    cid = (getattr(clone, "id", "") or "clone")[:8]
+    return f"AppCloner_{cid}"
+
+
+def ensure_box(box: str) -> None:
+    """Crea/habilita la caja si Sandboxie lo permite (best-effort, sin admin)."""
+    start = find_start_exe()
+    if not start:
+        return
+    ini = Path(start).with_name("SbieIni.exe")
+    if not ini.exists():
+        return
+    try:
+        subprocess.run([str(ini), "set", box, "Enabled", "y"],
+                       capture_output=True, timeout=15, creationflags=NO_WINDOW)
+    except (OSError, subprocess.SubprocessError):
+        pass
 
 
 def wrap_command(box: str, cmd: list[str]) -> list[str]:

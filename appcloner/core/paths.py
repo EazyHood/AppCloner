@@ -1,13 +1,20 @@
 """Ubicaciones de datos de la aplicacion.
 
 Todo lo que un clon guarda (perfil aislado, iconos, config) vive bajo un unico
-directorio de datos, faciles de encontrar y de respaldar. Por defecto se usa
-una carpeta `data/` junto al proyecto; si no fuera escribible (p. ej. instalado
-en Archivos de programa) se cae a %LOCALAPPDATA%\\AppCloner.
+directorio de datos, facil de encontrar y de respaldar.
+
+- Empaquetado (.exe portable): los datos van a %LOCALAPPDATA%\\AppCloner, NO
+  junto al .exe. Asi mover el exe, actualizarlo o limpiar Descargas no borra los
+  clones ni las sesiones. Si existiera una carpeta `data` heredada junto al exe
+  (versiones antiguas), se migra automaticamente la primera vez.
+- Desde fuente: se usa `data/` junto al proyecto (comodo para desarrollo).
+- `APPCLONER_DATA` fuerza una ruta concreta; un archivo `portable.txt` junto al
+  exe fuerza el modo portatil (datos junto al exe).
 """
 from __future__ import annotations
 
 import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -39,11 +46,27 @@ def data_dir() -> Path:
         return _DATA_DIR
 
     override = os.environ.get("APPCLONER_DATA")
-    candidates = []
     if override:
-        candidates.append(Path(override))
-    candidates.append(_project_root() / "data")
-    candidates.append(Path(os.environ.get("LOCALAPPDATA", Path.home())) / "AppCloner")
+        cand = Path(override)
+        _DATA_DIR = cand if _is_writable(cand) else (Path.home() / "AppCloner")
+        _DATA_DIR.mkdir(parents=True, exist_ok=True)
+        return _DATA_DIR
+
+    frozen = bool(getattr(sys, "frozen", False))
+    exe_data = _project_root() / "data"
+    local = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "AppCloner"
+    portable = (_project_root() / "portable.txt").exists()
+
+    if frozen and not portable:
+        # Migrar datos heredados junto al exe (versiones antiguas) una sola vez.
+        if exe_data.exists() and not local.exists():
+            try:
+                shutil.move(str(exe_data), str(local))
+            except OSError:
+                pass
+        candidates = [local, exe_data]
+    else:
+        candidates = [exe_data, local]
 
     for cand in candidates:
         if _is_writable(cand):
@@ -90,6 +113,23 @@ def self_launcher() -> tuple[str, list, str]:
     pyw = Path(sys.executable).with_name("pythonw.exe")
     exe = str(pyw if pyw.exists() else sys.executable)
     return exe, ["-m", "appcloner"], str(_project_root())
+
+
+def write_atomic(path, text: str) -> None:
+    """Escribe un archivo de forma atomica (tmp + replace) con copia .bak.
+
+    Evita que un corte a mitad de escritura (apagon, disco lleno, OneDrive)
+    deje el JSON truncado y se pierdan perfiles/plantillas/ajustes en silencio.
+    """
+    path = Path(path)
+    try:
+        if path.exists():
+            shutil.copy2(path, path.with_suffix(path.suffix + ".bak"))
+    except OSError:
+        pass
+    tmp = path.with_suffix(path.suffix + f".tmp{os.getpid()}")
+    tmp.write_text(text, encoding="utf-8")
+    tmp.replace(path)
 
 
 def resource(rel: str) -> str:

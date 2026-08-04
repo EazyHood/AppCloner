@@ -1,12 +1,12 @@
 [project]
 name = "appcloner"
-version = "3.0.0"
+version = "3.1.0"
 description = "Clone Windows apps with independent sessions"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "Proprietary - (c) EazyHood, free to use, no resale" }
 authors = [{ name = "EazyHood" }]
-dependencies = ["customtkinter>=5.2.2", "pillow>=10.0", "pystray>=0.19"]
+dependencies = ["customtkinter>=5.2.2,<6", "pillow>=10.0,<12", "pystray>=0.19,<0.20"]
 
 [project.urls]
 Homepage = "https://github.com/EazyHood/AppCloner"

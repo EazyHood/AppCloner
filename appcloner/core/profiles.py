@@ -32,11 +32,16 @@ class ProfileStore:
     def load(self) -> None:
         self.profiles = []
         f = self._file()
-        if not f.exists():
-            return
-        try:
-            raw = json.loads(f.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        raw = None
+        for cand in (f, f.with_suffix(f.suffix + ".bak")):
+            if not cand.exists():
+                continue
+            try:
+                raw = json.loads(cand.read_text(encoding="utf-8"))
+                break
+            except (OSError, json.JSONDecodeError):
+                continue
+        if raw is None:
             return
         for item in raw.get("profiles", []):
             kwargs = {k: item[k] for k in LaunchProfile.__dataclass_fields__ if k in item}
@@ -46,9 +51,9 @@ class ProfileStore:
                 continue
 
     def save(self) -> None:
-        self._file().write_text(
-            json.dumps({"profiles": [asdict(p) for p in self.profiles]},
-                       indent=2, ensure_ascii=False), encoding="utf-8")
+        paths.write_atomic(self._file(),
+                           json.dumps({"profiles": [asdict(p) for p in self.profiles]},
+                                      indent=2, ensure_ascii=False))
 
     def add(self, p: LaunchProfile) -> LaunchProfile:
         self.profiles.append(p)

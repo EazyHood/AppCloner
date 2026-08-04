@@ -1,8 +1,10 @@
 """Ventana principal de AppCloner (interfaz completa, 6 idiomas, muchas funciones)."""
 from __future__ import annotations
 
+import json
 import os
 import subprocess
+import sys
 import threading
 import tkinter as tk
 from datetime import datetime
@@ -69,12 +71,24 @@ class CloneCard(ctk.CTkFrame):
                 ctk.CTkFrame(self, fg_color=clone.accent, width=6, corner_radius=0).pack(side="left", fill="y")
         {"grid": self._build_grid, "list": self._build_list,
          "icons": self._build_icons}[view]()
-        for w in [self, getattr(self, "_content", self)]:
-            w.bind("<Enter>", self._hover_on); w.bind("<Leave>", self._hover_off)
+        # Ligar los eventos a TODA la tarjeta y sus hijos: en Tk los eventos no
+        # suben de los hijos al padre, asi que sin esto el clic derecho, el doble
+        # clic y el Ctrl+clic solo respondian en los pocos px de padding.
+        self._bind_events(self)
+        self._apply_selection()
+
+    def _bind_events(self, w):
+        # No pisar los botones con comando propio (Abrir/Detener/★/⋯).
+        if not isinstance(w, ctk.CTkButton):
+            w.bind("<Enter>", self._hover_on)
+            w.bind("<Leave>", self._hover_off)
             w.bind("<Button-3>", self._menu)
             w.bind("<Double-Button-1>", lambda _e: self._open())
             w.bind("<Control-Button-1>", self._toggle_select)
-        self._apply_selection()
+            if self.view == "icons":
+                w.bind("<Button-1>", lambda _e: self._open())
+        for ch in w.winfo_children():
+            self._bind_events(ch)
 
     def _build_grid(self):
         content = ctk.CTkFrame(self, fg_color="transparent")
@@ -192,6 +206,16 @@ class CloneCard(ctk.CTkFrame):
             self.configure(fg_color=theme.CARD_HOVER, border_color=self.clone.accent)
 
     def _hover_off(self, _e=None):
+        # Con binds recursivos, entrar en un hijo dispara <Leave> del padre; solo
+        # quitar el resaltado si el puntero salio de verdad de la tarjeta.
+        try:
+            w = self.winfo_containing(self.winfo_pointerx(), self.winfo_pointery())
+            while w is not None:
+                if w == self:
+                    return
+                w = w.master
+        except Exception:
+            pass
         self.configure(fg_color=theme.CARD)
         self._apply_selection()
 
@@ -261,6 +285,9 @@ class App(ctk.CTk):
 
     def _startup_tasks(self):
         self.manager.trash_purge(int(self.settings.get("trash_days") or 30))
+        # Calcular tamanos en disco en segundo plano: os.walk sobre perfiles de
+        # varios GB no debe correr en el hilo de UI (congelaria la ventana).
+        threading.Thread(target=self._refresh_sizes_bg, daemon=True).start()
         if self.settings.get("minimize_to_tray") and self.tray.available():
             self.tray.start()
         if self.settings.get("check_updates"):
@@ -288,13 +315,25 @@ class App(ctk.CTk):
             pass
 
     def _bind_keys(self):
-        self.bind("<Control-n>", lambda _e: self.new_clone())
+        self.bind("<Control-n>", lambda _e: self._key_action(self.new_clone))
         self.bind("<Control-f>", lambda _e: self.search.focus_set())
         self.bind("<F5>", lambda _e: self.refresh())
-        self.bind("<Control-q>", lambda _e: self.close_all())
+        self.bind("<Control-q>", lambda _e: self._key_action(self.close_all))
         self.bind("<Control-comma>", lambda _e: self.open_preferences())
         self.bind("<Escape>", lambda _e: self.clear_selection())
-        self.bind("<Delete>", lambda _e: self._delete_selected())
+        self.bind("<Delete>", lambda _e: self._key_action(self._delete_selected))
+
+    def _key_action(self, fn):
+        """Ejecuta un atajo salvo que el foco este en un campo de texto.
+
+        Las teclas se ligan al toplevel y tambien llegan mientras escribes en el
+        buscador; sin este filtro, pulsar Supr para corregir una letra enviaria
+        los clones seleccionados a la papelera.
+        """
+        w = self.focus_get()
+        if isinstance(w, (tk.Entry, tk.Text)):
+            return
+        fn()
 
     def _build_ui(self):
         self.configure(fg_color=theme.BG)
@@ -658,7 +697,23 @@ class App(ctk.CTk):
             except Exception:
                 pass
         self._update_counts()
+        self._check_pending_preset()
         self.after(1500, self._poll)
+
+    def _check_pending_preset(self):
+        """Recoge un 'Nuevo clon' que otra invocacion (menu contextual con la app
+        ya abierta) dejo pendiente, en vez de abrir un segundo gestor."""
+        try:
+            f = paths.data_dir() / "pending_clone.json"
+            if not f.exists():
+                return
+            data = json.loads(f.read_text(encoding="utf-8"))
+            f.unlink()
+            self.show_from_tray()
+            if isinstance(data, dict) and data.get("target"):
+                self.after(50, lambda: self.new_clone(preset=data))
+        except Exception:
+            pass
 
     def _update_counts(self):
         n = len([c for c in self.manager.clones if not c.archived])
@@ -1230,6 +1285,16 @@ class App(ctk.CTk):
                 self.after(200, lambda: self.new_clone(preset=self._preset))
         self._run_busy(tr("Buscando apps instaladas…"), work, done)
 
+    def _refresh_sizes_bg(self):
+        try:
+            self.manager.refresh_sizes()
+        except Exception:
+            pass
+        try:
+            self.after(0, self._update_counts)
+        except Exception:
+            pass
+
     def _check_updates_bg(self):
         info = updates.check_latest()
         if info and info.get("newer"):
@@ -1295,6 +1360,53 @@ class App(ctk.CTk):
         self.destroy()
 
 
+def _single_instance_lock():
+    """Evita dos gestores abiertos a la vez (se pisarian clones.json).
+
+    Devuelve un manejador de bloqueo, o None si ya hay otra instancia viva.
+    """
+    try:
+        from ..core import paths, winproc
+        lock = paths.data_dir() / "app.lock"
+        if lock.exists():
+            try:
+                pid = int(lock.read_text(encoding="utf-8").strip() or "0")
+            except (OSError, ValueError):
+                pid = 0
+            if pid and pid != os.getpid() and winproc.pid_alive(pid):
+                return None   # otra instancia sigue viva
+        lock.write_text(str(os.getpid()), encoding="utf-8")
+        return lock
+    except Exception:
+        return "noop"   # ante cualquier fallo, no bloquear el arranque
+
+
 def run(clone_preset: dict | None = None):
-    app = App(clone_preset=clone_preset)
-    app.mainloop()
+    lock = _single_instance_lock()
+    if lock is None:
+        # Ya hay un gestor abierto: no abrir un segundo (se pisarian clones.json).
+        if clone_preset:
+            # Dejar el 'Nuevo clon' pendiente para que el gestor abierto lo recoja.
+            try:
+                from ..core import paths
+                (paths.data_dir() / "pending_clone.json").write_text(
+                    json.dumps(clone_preset), encoding="utf-8")
+            except Exception:
+                pass
+        elif sys.platform == "win32":
+            try:
+                import ctypes
+                ctypes.windll.user32.MessageBoxW(
+                    0, "AppCloner ya esta abierto.", "AppCloner", 0x40)
+            except Exception:
+                pass
+        return
+    try:
+        app = App(clone_preset=clone_preset)
+        app.mainloop()
+    finally:
+        try:
+            if hasattr(lock, "unlink"):
+                lock.unlink()
+        except OSError:
+            pass

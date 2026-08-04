@@ -1,10 +1,14 @@
 """Estadisticas de procesos: RAM y CPU de un clon en ejecucion."""
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 
+from . import syscmd
+
 NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
+_ID_RE = re.compile(r"^[0-9a-fA-F]{6,32}$")
 
 
 def process_stats(clone_id: str) -> dict:
@@ -14,6 +18,10 @@ def process_stats(clone_id: str) -> dict:
     """
     if sys.platform != "win32" or not clone_id:
         return {}
+    # El id se interpola en una cadena de PowerShell: exigir que sea un id hex
+    # como los que genera la app. Bloquea cualquier metacaracter (inyeccion).
+    if not _ID_RE.match(clone_id):
+        return {}
     ps = (
         "$p = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "
         f"'*{clone_id}*' }};"
@@ -21,7 +29,7 @@ def process_stats(clone_id: str) -> dict:
         "Write-Output (\"{0}|{1}\" -f $p.Count, ([int64]$ram))"
     )
     try:
-        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+        r = subprocess.run([syscmd.powershell(), "-NoProfile", "-NonInteractive", "-Command", ps],
                            capture_output=True, text=True, timeout=15, creationflags=NO_WINDOW)
         out = r.stdout.strip()
         if "|" in out:

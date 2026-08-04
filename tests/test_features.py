@@ -56,6 +56,39 @@ def test_backup_restore(tmp_path, notepad):
     assert (restored.profile_dir / "probe.txt").exists()
 
 
+def test_restore_rejects_zip_slip(tmp_path):
+    # Un backup malicioso con un miembro que escapa del perfil (zip-slip) no debe
+    # escribir fuera de la carpeta del clon.
+    import zipfile
+
+    from appcloner.core import paths
+    zp = tmp_path / "evil.acbackup"
+    with zipfile.ZipFile(zp, "w") as z:
+        z.writestr("clone.json", '{"id":"evilid123456","name":"Evil","target":"x"}')
+        z.writestr("profile/../../../pwned.txt", "boom")
+        z.writestr("profile/ok.txt", "fine")
+    m = Manager()
+    restored = m.restore_backup(zp)
+    assert restored is not None
+    # el miembro legitimo se extrae; el malicioso se ignora
+    assert (restored.profile_dir / "ok.txt").exists()
+    assert not (paths.data_dir() / "pwned.txt").exists()
+    assert not (paths.data_dir().parent / "pwned.txt").exists()
+
+
+def test_delete_running_uses_trash_not_destroy(notepad):
+    # Enviar a la papelera preserva el perfil (no lo destruye) y es restaurable.
+    m = Manager()
+    c = m.create("Del", notepad)
+    c.profile_dir.mkdir(parents=True, exist_ok=True)
+    (c.profile_dir / "session.txt").write_text("sesion")
+    m.delete(c)
+    assert m.store.get(c.id) is None
+    restored = m.trash_restore(c.id)
+    assert restored is not None
+    assert (restored.profile_dir / "session.txt").read_text() == "sesion"
+
+
 def test_pin():
     security.set_pin("1234")
     assert security.has_pin()

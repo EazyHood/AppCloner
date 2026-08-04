@@ -46,11 +46,16 @@ class TemplateStore:
     def load(self) -> None:
         f = self._file()
         self.templates = []
-        if not f.exists():
-            return
-        try:
-            raw = json.loads(f.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        raw = None
+        for cand in (f, f.with_suffix(f.suffix + ".bak")):
+            if not cand.exists():
+                continue
+            try:
+                raw = json.loads(cand.read_text(encoding="utf-8"))
+                break
+            except (OSError, json.JSONDecodeError):
+                continue
+        if raw is None:
             return
         for item in raw.get("templates", []):
             kwargs = {k: item[k] for k in Template.__dataclass_fields__ if k in item}
@@ -61,7 +66,7 @@ class TemplateStore:
 
     def save(self) -> None:
         data = {"templates": [asdict(t) for t in self.templates]}
-        self._file().write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+        paths.write_atomic(self._file(), json.dumps(data, indent=2, ensure_ascii=False))
 
     def add(self, t: Template) -> Template:
         self.templates.append(t)

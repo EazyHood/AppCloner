@@ -34,15 +34,18 @@ class Settings:
 
     def load(self) -> None:
         f = self._file()
-        if f.exists():
+        for cand in (f, f.with_suffix(f.suffix + ".bak")):
+            if not cand.exists():
+                continue
             try:
-                self.data.update(json.loads(f.read_text(encoding="utf-8")))
+                self.data.update(json.loads(cand.read_text(encoding="utf-8")))
+                return
             except (json.JSONDecodeError, OSError):
-                pass
+                continue
 
     def save(self) -> None:
         try:
-            self._file().write_text(json.dumps(self.data, indent=2), encoding="utf-8")
+            paths.write_atomic(self._file(), json.dumps(self.data, indent=2))
         except OSError:
             pass
 

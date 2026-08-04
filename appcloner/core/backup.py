@@ -6,12 +6,25 @@ otro PC o guardarlo. Restaurar recrea el clon con un id nuevo y su sesion.
 from __future__ import annotations
 
 import json
+import os
 import zipfile
 from dataclasses import asdict
 from pathlib import Path
 
 from . import paths
 from .model import Clone
+
+
+def _safe_extract_path(dest: Path, rel: str) -> Path | None:
+    """Ruta final segura dentro de `dest`, o None si el miembro escapa (zip-slip).
+
+    Rechaza rutas absolutas, unidades y '..' que saldrian de la carpeta destino.
+    """
+    dest_res = dest.resolve()
+    out = (dest / rel).resolve()
+    if out == dest_res or str(out).startswith(str(dest_res) + os.sep):
+        return out
+    return None
 
 
 def backup_clone(clone: Clone, zip_path) -> None:
@@ -49,7 +62,9 @@ def restore_clone(zip_path, store) -> Clone | None:
             for member in z.namelist():
                 if member.startswith("profile/") and not member.endswith("/"):
                     rel = member[len("profile/"):]
-                    out = dest / rel
+                    out = _safe_extract_path(dest, rel)
+                    if out is None:
+                        continue   # miembro malicioso (ruta fuera del perfil): se ignora
                     out.parent.mkdir(parents=True, exist_ok=True)
                     out.write_bytes(z.read(member))
     except (OSError, KeyError, zipfile.BadZipFile, json.JSONDecodeError):

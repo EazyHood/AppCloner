@@ -73,14 +73,21 @@ class Manager:
 
     def delete(self, clone: Clone, delete_data: bool = True, to_trash: bool = True) -> None:
         from dataclasses import asdict
+        # Cerrar el clon primero: si sigue abierto, sus archivos estan bloqueados
+        # y el movimiento a la papelera fallaria (arriesgando la sesion).
+        if self.is_running(clone.id):
+            self.terminate(clone)
         self._procs.pop(clone.id, None)
         shortcuts.remove(clone.shortcut_path)
         shortcuts.remove(clone.start_menu_path)
         shortcuts.remove(clone.startup_path)
         logs.log("delete", clone.target, clone.name)
         if to_trash:
-            trash.send_to_trash(asdict(clone))
-            self.store.remove(clone.id, delete_data=False)  # el perfil ya se movio
+            moved = trash.send_to_trash(asdict(clone))
+            # el perfil ya se movio a la papelera; si no se pudo, se conservo intacto
+            self.store.remove(clone.id, delete_data=False)
+            if not moved:
+                logs.log("trash_incomplete", clone.target, clone.name)
         else:
             self.store.remove(clone.id, delete_data=delete_data)
 
@@ -132,12 +139,21 @@ class Manager:
 
     def launch(self, clone: Clone, full_sandbox: bool | None = None,
                password: str | None = None) -> None:
+        already = self.is_running(clone.id)
+        prev_pid = clone.last_pid
         if self.needs_password(clone):
             launcher.launch_as_account(clone, clone.run_account, password or "")
             self._procs.pop(clone.id, None)
         else:
             proc = launcher.launch(clone, full_sandbox=full_sandbox)
-            self._procs[clone.id] = proc
+            if already:
+                # Relanzar un clon ya abierto: los navegadores/Electron hacen
+                # "handoff" a la instancia viva y este proceso muere al instante.
+                # No sobrescribir el rastreo, o el poll creeria que se cerro y
+                # (si es efimero) borraria la sesion mientras la app sigue abierta.
+                clone.last_pid = prev_pid
+            else:
+                self._procs[clone.id] = proc
         clone.usage_count = (clone.usage_count or 0) + 1
         clone.launched_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         logs.log("launch", getattr(clone, "launch_mode", "normal"), clone.name)
@@ -204,7 +220,13 @@ class Manager:
             self._procs.pop(clone_id, None)
         clone = self.store.get(clone_id)
         if clone and clone.last_pid and winproc.pid_alive(clone.last_pid):
-            return True
+            # Windows reutiliza PIDs (sobre todo tras reiniciar): confirmar que el
+            # proceso con ese PID es realmente esta app y no un tercero al que
+            # 'Detener' mataria por error. Si no coincide, olvidar el PID.
+            if winproc.pid_matches(clone.last_pid, clone.target):
+                return True
+            clone.last_pid = None
+            self.store.update(clone)
         return False
 
     def running_count(self) -> int:
@@ -229,6 +251,7 @@ class Manager:
             except ValueError:
                 pass
             clone.launched_at = ""
+        clone.last_pid = None   # el clon se cerro: no arrastrar un PID que Windows reciclara
         if clone.ephemeral or clone.on_close == "wipe_session":
             self.store.wipe_profile(clone.id)
         elif clone.on_close == "wipe_cache":
@@ -274,16 +297,36 @@ class Manager:
         self.store.save()
         return total
 
+    # nombres de carpeta de cache que es seguro borrar dentro de AppData/Local.
+    _CACHE_NAMES = {"cache", "code cache", "gpucache", "crashdumps", "crashpad",
+                    "cachestorage", "service worker"}
+
     def clear_cache(self, clone: Clone) -> int:
-        """Borra carpetas de cache tipicas dentro del perfil. Devuelve MB liberados."""
+        """Borra carpetas de cache tipicas dentro del perfil. Devuelve MB liberados.
+
+        NO borra AppData/Local entero: para clones nativos esa carpeta es el
+        almacen de datos persistente (SQLite, IndexedDB, tokens), no cache, y
+        borrarla al cerrar destruiria la sesion.
+        """
         import shutil
         freed = 0
         root = clone.profile_dir
-        targets = ["profile/Default/Cache", "profile/Default/Code Cache",
-                   "profile/Default/GPUCache", "profile/GPUCache",
-                   "AppData/Local", "Temp"]
-        for rel in targets:
-            d = root / rel
+        targets = [root / rel for rel in (
+            "profile/Default/Cache", "profile/Default/Code Cache",
+            "profile/Default/GPUCache", "profile/GPUCache", "Temp")]
+        # Ademas, subcarpetas *cache* conocidas dentro de AppData/Local (un nivel).
+        local = root / "AppData" / "Local"
+        if local.exists():
+            try:
+                for app_dir in local.iterdir():
+                    if not app_dir.is_dir():
+                        continue
+                    for sub in app_dir.rglob("*"):
+                        if sub.is_dir() and sub.name.lower() in self._CACHE_NAMES:
+                            targets.append(sub)
+            except OSError:
+                pass
+        for d in targets:
             if d.exists():
                 try:
                     freed += sum(f.stat().st_size for f in d.rglob("*") if f.is_file())
@@ -294,8 +337,9 @@ class Manager:
         return round(freed / (1024 * 1024), 1)
 
     def total_size_mb(self) -> float:
-        return sum(max(c.last_size_mb, 0) if c.last_size_mb >= 0 else c.profile_size_mb()
-                   for c in list(self.clones))
+        # Solo usa el tamano cacheado (se recalcula en segundo plano). Nunca
+        # camina el disco aqui: lo llama el poll de la UI cada 1,5 s.
+        return sum(max(c.last_size_mb, 0.0) for c in list(self.clones))
 
     # --- seguridad ---
     def set_encrypted(self, clone: Clone, on: bool) -> bool:

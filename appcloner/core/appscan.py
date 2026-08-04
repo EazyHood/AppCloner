@@ -14,6 +14,8 @@ from __future__ import annotations
 import subprocess
 import sys
 
+from . import strategies, syscmd
+
 NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 
 _SKIP = ("uninstall", "desinstalar", "readme", "leeme", "help", "ayuda",
@@ -68,7 +70,7 @@ Get-StartApps | Where-Object { $_.AppID -like '*!*' } | ForEach-Object {
 def scan_installed_apps(timeout: int = 60) -> list[dict]:
     """Devuelve [{name, target, kind}] de apps Win32 y de la Store."""
     try:
-        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", _PS],
+        r = subprocess.run([syscmd.powershell(), "-NoProfile", "-NonInteractive", "-Command", _PS],
                            capture_output=True, text=True, timeout=timeout,
                            creationflags=NO_WINDOW)
     except (subprocess.SubprocessError, OSError):
@@ -83,6 +85,8 @@ def scan_installed_apps(timeout: int = 60) -> list[dict]:
         name, target = name.strip(), target.strip()
         if not name or not target:
             continue
+        # Apps Squirrel (Discord...): el .lnk apunta a Update.exe; usar el exe real.
+        target = strategies.squirrel_real_exe(target) or target
         low = name.lower()
         if any(s in low for s in _SKIP):
             continue

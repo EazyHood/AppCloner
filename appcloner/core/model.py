@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import threading
 import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -113,6 +114,7 @@ class CloneStore:
 
     def __init__(self) -> None:
         self.clones: list[Clone] = []
+        self._lock = threading.RLock()
         self.load()
 
     def load(self) -> None:
@@ -140,24 +142,30 @@ class CloneStore:
         return None
 
     def save(self) -> None:
-        data = {"version": 1, "clones": [asdict(c) for c in self.clones]}
-        target = paths.clones_file()
-        # copia de respaldo del archivo bueno anterior (recuperacion)
-        try:
-            if target.exists():
-                shutil.copy2(target, target.with_suffix(".bak"))
-        except OSError:
-            pass
-        tmp = target.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-        tmp.replace(target)
+        # Un solo escritor a la vez: la UI hace trabajo en hilos daemon
+        # (importar, restaurar, crear en lote) mientras el poll reconcilia uso;
+        # sin el lock dos hilos podrian pisarse clones.tmp y corromper el JSON.
+        with self._lock:
+            data = {"version": 1, "clones": [asdict(c) for c in self.clones]}
+            target = paths.clones_file()
+            # copia de respaldo del archivo bueno anterior (recuperacion)
+            try:
+                if target.exists():
+                    shutil.copy2(target, target.with_suffix(".bak"))
+            except OSError:
+                pass
+            # tmp con nombre unico por proceso para no colisionar entre escrituras.
+            tmp = target.with_suffix(f".tmp{os.getpid()}")
+            tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+            tmp.replace(target)
 
     # --- operaciones ---
     def add(self, clone: Clone) -> Clone:
-        if not clone.position:
-            clone.position = (max((c.position for c in self.clones), default=0) + 1)
-        self.clones.append(clone)
-        self.save()
+        with self._lock:
+            if not clone.position:
+                clone.position = (max((c.position for c in self.clones), default=0) + 1)
+            self.clones.append(clone)
+            self.save()
         return clone
 
     def move(self, clone_id: str, delta: int) -> None:
@@ -182,41 +190,44 @@ class CloneStore:
         """Importa clones desde un JSON. Devuelve cuantos se anadieron."""
         raw = json.loads(Path(path).read_text(encoding="utf-8"))
         items = raw.get("clones", []) if isinstance(raw, dict) else []
-        if replace:
-            self.clones = []
-        existing = {c.id for c in self.clones}
-        added = 0
-        for item in items:
-            if not isinstance(item, dict):
-                continue
-            kwargs = {k: item[k] for k in Clone.__dataclass_fields__ if k in item}
-            try:
-                c = Clone(**kwargs)
-            except TypeError:
-                continue
-            if c.id in existing:            # evita colisiones de id
-                c.id = uuid.uuid4().hex[:12]
-            c.shortcut_path = None          # las rutas de .lnk son de la maquina origen
-            c.start_menu_path = c.startup_path = None
-            self.clones.append(c)
-            existing.add(c.id)
-            added += 1
-        self.save()
+        with self._lock:
+            if replace:
+                self.clones = []
+            existing = {c.id for c in self.clones}
+            added = 0
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                kwargs = {k: item[k] for k in Clone.__dataclass_fields__ if k in item}
+                try:
+                    c = Clone(**kwargs)
+                except TypeError:
+                    continue
+                if c.id in existing:            # evita colisiones de id
+                    c.id = uuid.uuid4().hex[:12]
+                c.shortcut_path = None          # las rutas de .lnk son de la maquina origen
+                c.start_menu_path = c.startup_path = None
+                self.clones.append(c)
+                existing.add(c.id)
+                added += 1
+            self.save()
         return added
 
     def update(self, clone: Clone) -> None:
-        for i, c in enumerate(self.clones):
-            if c.id == clone.id:
-                self.clones[i] = clone
-                break
-        self.save()
+        with self._lock:
+            for i, c in enumerate(self.clones):
+                if c.id == clone.id:
+                    self.clones[i] = clone
+                    break
+            self.save()
 
     def get(self, clone_id: str) -> Clone | None:
         return next((c for c in self.clones if c.id == clone_id), None)
 
     def remove(self, clone_id: str, delete_data: bool = True) -> None:
-        self.clones = [c for c in self.clones if c.id != clone_id]
-        self.save()
+        with self._lock:
+            self.clones = [c for c in self.clones if c.id != clone_id]
+            self.save()
         if delete_data:
             self.wipe_profile(clone_id)
 
