@@ -63,6 +63,13 @@ class Clone:
     template: str = ""                # plantilla de la que deriva (20)
     last_size_mb: float = -1.0        # tamano en disco cacheado (8)
     launched_at: str = ""             # marca de inicio de la sesion actual (17)
+    # --- v4 ---
+    # Aislar la carpeta de datos de WebView2 (el panel web que embeben muchas apps
+    # de escritorio). Nace en False a proposito: un clon que YA existia puede tener
+    # ahi su sesion, y cambiarle la variable al actualizar AppCloner lo desloguearia
+    # sin avisar. `Clone.new` lo pone en True para los clones nuevos, y los antiguos
+    # lo pueden activar desde su ficha cuando quieran.
+    isolate_webview2: bool = False
 
     @staticmethod
     def new(name: str, target: str, args: str = "", accent: str | None = None,
@@ -76,6 +83,7 @@ class Clone:
             full_sandbox=bool(full_sandbox),
             desktop_shortcut=bool(desktop_shortcut),
             created_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            isolate_webview2=True,
         )
 
     # --- derivados ---
@@ -96,16 +104,23 @@ class Clone:
         return paths.profile_path(self.id)
 
     def profile_size_mb(self) -> float:
+        """Tamano de la sesion del clon en MB.
+
+        Se recorre con `links.walk_files` para NO entrar en los junctions que
+        reenganchan la instalacion real de la app: si se entrara, un clon de una app
+        de 200 MB diria pesar 200 MB de sesion y el aviso de limite de disco saltaria
+        sin motivo.
+        """
+        from . import links
         root = self.profile_dir
         if not root.exists():
             return 0.0
         total = 0
-        for dirpath, _dirs, files in os.walk(root):
-            for f in files:
-                try:
-                    total += os.path.getsize(os.path.join(dirpath, f))
-                except OSError:
-                    pass
+        for f in links.walk_files(root):
+            try:
+                total += f.stat().st_size
+            except OSError:
+                pass
         return total / (1024 * 1024)
 
 
@@ -207,6 +222,10 @@ class CloneStore:
                     c.id = uuid.uuid4().hex[:12]
                 c.shortcut_path = None          # las rutas de .lnk son de la maquina origen
                 c.start_menu_path = c.startup_path = None
+                # El icono cacheado tambien es de la maquina de origen: si se
+                # conserva, la tarjeta se queda con el avatar de letra para siempre
+                # porque nada vuelve a intentar extraerlo. En None se regenera.
+                c.icon = None
                 self.clones.append(c)
                 existing.add(c.id)
                 added += 1
@@ -250,6 +269,10 @@ class CloneStore:
 
     def wipe_profile(self, clone_id: str) -> None:
         """Borra la sesion/datos aislados de un clon (sin borrar el clon)."""
+        from . import links
         root = paths.profile_path(clone_id)
         if root.exists():
+            # Quitar primero los junctions hacia la instalacion real de la app: no
+            # se borra nada de fuera del perfil ni por accidente.
+            links.remove_all(root)
             shutil.rmtree(root, ignore_errors=True)

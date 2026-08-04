@@ -202,6 +202,12 @@ class CloneDialog(ModalBase):
         self.chk_sandbox.pack(anchor="w", pady=(6, 4), **px)
         self.chk_ephemeral = _check(body, tr("Clon invitado (borra la sesion al cerrar)"))
         self.chk_ephemeral.pack(anchor="w", pady=(2, 4), **px)
+        # Muchas apps de escritorio embeben un panel web (WebView2) y guardan ahi la
+        # sesion. Nace activado en los clones nuevos; en los que ya existian queda a
+        # eleccion del usuario, porque activarlo mueve la carpeta de datos y la app
+        # pediria iniciar sesion otra vez.
+        self.chk_webview2 = _check(body, tr("Aislar tambien el panel web (WebView2)"))
+        self.chk_webview2.pack(anchor="w", pady=(2, 4), **px)
         self.chk_locked = _check(body, tr("Pedir PIN para abrir este clon"))
         self.chk_locked.pack(anchor="w", pady=(2, 8), **px)
 
@@ -291,7 +297,8 @@ class CloneDialog(ModalBase):
             for chk, on in [(self.chk_desktop, clone.desktop_shortcut), (self.chk_startmenu, clone.start_menu),
                             (self.chk_startup, clone.startup), (self.chk_sandbox, clone.full_sandbox),
                             (self.chk_ephemeral, clone.ephemeral), (self.chk_locked, clone.locked),
-                            (self.chk_remember, clone.remember_window)]:
+                            (self.chk_remember, clone.remember_window),
+                            (self.chk_webview2, getattr(clone, "isolate_webview2", False))]:
                 if on:
                     chk.select()
             self._accent = clone.accent
@@ -372,6 +379,7 @@ class CloneDialog(ModalBase):
                 self.on_close.get(), ""),
             "disk_limit_mb": limit, "ephemeral": bool(self.chk_ephemeral.get()),
             "locked": bool(self.chk_locked.get()),
+            "isolate_webview2": bool(self.chk_webview2.get()),
         }
         self._close()
 

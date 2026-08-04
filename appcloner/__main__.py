@@ -5,6 +5,7 @@
   python -m appcloner --profile PID   -> lanza un perfil de arranque (grupo de clones)
   python -m appcloner --clone RUTA    -> abre el gestor y precarga Nuevo clon con esa app
   python -m appcloner --list          -> lista los clones
+  python -m appcloner --help          -> ayuda (antes esto abria la ventana)
 """
 from __future__ import annotations
 
@@ -51,11 +52,17 @@ def _launch(clone_id: str) -> int:
         _err("Este clon esta protegido con PIN; abrelo desde el gestor de AppCloner.")
         return 4
     try:
-        launch(clone)
+        # Aqui SI se espera a ver si arranca: por esta via (acceso directo, tarea
+        # programada, menu contextual) no hay ventana donde avisar despues, y un
+        # doble clic que no hacia absolutamente nada era el peor de los casos.
+        outcome = launch(clone, watch_seconds=4.0)
     except LaunchError as exc:
         _err(str(exc))
         return 1
     store.update(clone)
+    if outcome.message:
+        _err(outcome.message)
+        return 5
     return 0
 
 
@@ -102,8 +109,34 @@ def _selftest() -> int:
         return 1
 
 
+_USAGE = """AppCloner {version} - clona apps de Windows con sesiones independientes.
+
+  appcloner                     abre el gestor (interfaz grafica)
+  appcloner --launch ID         lanza ese clon (lo usan los accesos directos)
+  appcloner --profile ID        lanza un perfil de arranque (grupo de clones)
+  appcloner --clone RUTA        abre el gestor con Nuevo clon precargado
+  appcloner --list              lista los clones y su metodo de aislamiento
+  appcloner --version           muestra la version
+  appcloner --help              muestra esta ayuda
+"""
+
+
+def _usage() -> int:
+    from . import __version__
+    # Por _err y no por print: con el .exe --windowed no hay consola donde escribir,
+    # y pedir ayuda no puede acabar abriendo la ventana del gestor por sorpresa.
+    _err(_USAGE.format(version=__version__))
+    return 0
+
+
 def main() -> int:
     argv = sys.argv[1:]
+    if argv and argv[0] in ("--help", "-h", "/?"):
+        return _usage()
+    if argv and argv[0] in ("--version", "-V"):
+        from . import __version__
+        _err(f"AppCloner {__version__}")
+        return 0
     if argv and argv[0] == "--selftest":
         return _selftest()
     if argv and argv[0] in ("--launch", "-l") and len(argv) >= 2:

@@ -56,11 +56,24 @@ Professional UI with light / dark / system themes, soft shadows, and 6 languages
 
 **Isolation**
 - By folder (`--user-data-dir` / profile) for browsers and Electron apps.
-- By environment redirection for native apps.
+- By environment redirection for native apps — and if the app is installed *inside*
+  `%LOCALAPPDATA%`/`%APPDATA%`, its install folder is re-attached with a junction so
+  it doesn't lose its own files (see *Why clones used to break*).
+- Microsoft Store (MSIX) apps are activated through their package identity, so they
+  keep their capabilities instead of being started as a bare `.exe`.
+- A separate WebView2 data folder per clone, for apps that embed a web panel.
 - Sandboxie-Plus mode (a separate box per clone) and "another Windows account"
   for hard apps (Steam, Epic, Spotify, apps that store the session in the registry).
-- A checker that flags whether a clone *looks* isolated (it inspects the clone's
-  own data folder — a hint, not a guarantee).
+- A checker that tells you honestly whether the clone has its **own session**, and
+  says so plainly when folder-based checking can't prove anything.
+
+**When something goes wrong**
+- Startup is watched: if a clone closes right away you get the reason, with its exit
+  code translated (missing DLL, needs administrator, access denied…).
+- It distinguishes "died" from "handed off to a window that was already open" — the
+  most common case, and the one that used to be reported as success.
+- **Revisar y reparar** (clone menu) fixes the target path, re-extracts the icon,
+  rebuilds the shortcuts and tells you which isolation method is in use.
 
 **Power**
 - Proxy and user-agent per clone (browsers).
@@ -86,6 +99,23 @@ Some apps (session in the registry, non-Electron Store apps, global single
 instance) need Sandboxie mode or a separate Windows account; AppCloner tells you.
 
 Mind each app's terms of use.
+
+## Why clones used to break
+
+If you used AppCloner before v4 and hit clones that died, lost features, or showed
+the wrong icon, these were the actual causes — all fixed now:
+
+| Symptom | Root cause |
+|---|---|
+| The clone opens and closes by itself | The **wrong executable** was launched. Squirrel apps (Discord, GitHub Desktop, Claude) put a ~350 KB stub in the install root, and their shortcuts point at `Update.exe`. Both just relaunch the real binary and exit, so what AppCloner watched died immediately. |
+| The clone opens but shares the original account | Same cause: the isolation flags were chosen from the real exe and then handed to the stub, which ignores them. |
+| A Store app doesn't open, or opens crippled | Its `.exe` was started directly from the protected `WindowsApps` folder, losing the app's package identity. |
+| The clone is missing features the app has | The app was installed inside `%LOCALAPPDATA%`, and redirecting that variable hid the app's own installation from itself. |
+| Two clones share one login in an in-app web panel | WebView2's data folder wasn't isolated. |
+| The icon is blurry, generic, or a letter | `PrivateExtractIconsW` was requested from the wrong DLL, so extraction failed on **every** machine and silently fell back. Store-app icons live in the package manifest, which was never read. |
+| The desktop shortcut shows the Python or AppCloner icon | Windows only draws `.ico` in a shortcut's `IconLocation`, and the cached icon was a PNG, so it fell back to the launcher's own icon. |
+
+Full detail in the [changelog](CHANGELOG.md).
 
 ## From source / build
 

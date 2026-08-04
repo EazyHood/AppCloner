@@ -11,7 +11,7 @@ import zipfile
 from dataclasses import asdict
 from pathlib import Path
 
-from . import paths
+from . import links, paths
 from .model import Clone
 
 
@@ -34,12 +34,14 @@ def backup_clone(clone: Clone, zip_path) -> None:
         z.writestr("clone.json", json.dumps(asdict(clone), ensure_ascii=False, indent=2))
         root = clone.profile_dir
         if root.exists():
-            for f in root.rglob("*"):
-                if f.is_file():
-                    try:
-                        z.write(f, "profile/" + str(f.relative_to(root)).replace("\\", "/"))
-                    except OSError:
-                        continue
+            # `links.walk_files` en vez de rglob: los junctions que reenganchan la
+            # instalacion real de la app no son parte de la sesion, y meterlos aqui
+            # convertiria una copia de unos MB en un zip con el programa entero.
+            for f in links.walk_files(root):
+                try:
+                    z.write(f, "profile/" + str(f.relative_to(root)).replace("\\", "/"))
+                except OSError:
+                    continue
 
 
 def restore_clone(zip_path, store) -> Clone | None:
@@ -58,6 +60,7 @@ def restore_clone(zip_path, store) -> Clone | None:
             clone.created_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
             clone.shortcut_path = clone.start_menu_path = clone.startup_path = None
             clone.last_pid = None
+            clone.icon = None      # el icono cacheado era de la maquina de origen
             dest = paths.profile_path(clone.id)
             for member in z.namelist():
                 if member.startswith("profile/") and not member.endswith("/"):
