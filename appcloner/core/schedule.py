@@ -8,15 +8,15 @@ from __future__ import annotations
 import subprocess
 import sys
 
-from . import paths
+from . import paths, syscmd
 
 NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 _PREFIX = "AppCloner_"
 
 
 def _run(args) -> subprocess.CompletedProcess:
-    return subprocess.run(["schtasks"] + args, capture_output=True, text=True,
-                          timeout=30, creationflags=NO_WINDOW)
+    return subprocess.run([syscmd.system32("schtasks.exe")] + args, capture_output=True,
+                          text=True, timeout=30, creationflags=NO_WINDOW)
 
 
 def _command_for(clone_id: str) -> str:

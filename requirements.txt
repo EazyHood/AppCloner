@@ -1,3 +1,5 @@
-customtkinter>=5.2.2
-pillow>=10.0
-pystray>=0.19
+# Rangos con tope de version mayor: evita que un customtkinter 6 / pillow 12 /
+# pystray 0.20 con cambios incompatibles rompa el build sin tocar el codigo.
+customtkinter>=5.2.2,<6
+pillow>=10.0,<12
+pystray>=0.19,<0.20

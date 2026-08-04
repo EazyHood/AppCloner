@@ -4,7 +4,8 @@
 
 **Clone Windows apps with independent sessions.**
 Run the same app several times, each clone signed in to a different account
-(two WhatsApps, three Chromes, two Discords…).
+(three Chromes, two Discords, two Telegrams…). WhatsApp works too — the classic
+Electron build; the Microsoft Store build needs a separate Windows account.
 
 [![Download](https://img.shields.io/github/v/release/EazyHood/AppCloner?label=Download&style=for-the-badge)](https://github.com/EazyHood/AppCloner/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/EazyHood/AppCloner/total?style=for-the-badge&label=Downloads)](https://github.com/EazyHood/AppCloner/releases)
@@ -29,11 +30,19 @@ Professional UI with light / dark / system themes, soft shadows, and 6 languages
 
 - **Portable:** download `AppCloner.exe` from the [latest release](https://github.com/EazyHood/AppCloner/releases/latest).
   No Python or install needed — just double-click.
-- **Installer:** `AppCloner-Setup.exe` from the release (creates shortcuts).
+- **Installer:** an `AppCloner-Setup.exe` (creates shortcuts) is coming soon.
 - **winget** (once published): `winget install EazyHood.AppCloner`.
 
-On first run, Windows SmartScreen may ask for confirmation because the binary is
-unsigned ("More info" → "Run anyway").
+**Requirements:** Windows 10/11 (64-bit). Portable `.exe` is ~33 MB.
+
+**Before you run it:**
+- The binary is **unsigned**, so Windows SmartScreen may warn on first run
+  ("More info" → "Run anyway").
+- Because it's a single-file PyInstaller build, some antivirus engines flag it as
+  a **false positive**. The source is fully here — build it yourself if you prefer
+  (see *From source / build*), and check the release with
+  [VirusTotal](https://www.virustotal.com/) if in doubt.
+- Verify your download against the `SHA256SUMS.txt` published with each release.
 
 ## Features
 
@@ -48,13 +57,15 @@ unsigned ("More info" → "Run anyway").
 **Isolation**
 - By folder (`--user-data-dir` / profile) for browsers and Electron apps.
 - By environment redirection for native apps.
-- Sandboxie-Plus mode and "another Windows account" for hard apps (Steam, Epic,
-  Spotify, apps that store the session in the registry).
-- A checker that tells you whether a clone was actually isolated.
+- Sandboxie-Plus mode (a separate box per clone) and "another Windows account"
+  for hard apps (Steam, Epic, Spotify, apps that store the session in the registry).
+- A checker that flags whether a clone *looks* isolated (it inspects the clone's
+  own data folder — a hint, not a guarantee).
 
 **Power**
 - Proxy and user-agent per clone (browsers).
-- Per-clone PIN, profile encryption (EFS), guest (ephemeral) clone.
+- Access PIN to lock clones (asked in the manager), profile encryption (EFS),
+  guest (ephemeral) clone.
 - Launch profiles (open a group of clones with one click), scheduled openings.
 - Open on a specific monitor and remember window position/size.
 - Backup a clone (with its session) and restore it.

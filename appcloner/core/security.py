@@ -14,7 +14,7 @@ import os
 import subprocess
 import sys
 
-from . import paths
+from . import paths, syscmd
 
 NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 _ITER = 200_000
@@ -72,8 +72,8 @@ def _cipher(args) -> bool:
     if sys.platform != "win32":
         return False
     try:
-        r = subprocess.run(["cipher"] + args, capture_output=True, text=True,
-                           timeout=120, creationflags=NO_WINDOW)
+        r = subprocess.run([syscmd.system32("cipher.exe")] + args, capture_output=True,
+                           text=True, timeout=120, creationflags=NO_WINDOW)
         return r.returncode == 0
     except (subprocess.SubprocessError, OSError):
         return False

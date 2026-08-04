@@ -6,7 +6,7 @@ import customtkinter as ctk
 
 from ..core.i18n import tr
 from . import theme
-from .dialogs import ModalBase, _check, _entry, _ghost, _label, _menu, _primary, _section, alert
+from .dialogs import ModalBase, _check, _entry, _ghost, _label, _menu, _primary, _section, alert, ask
 
 
 # --------------------------------------------------------- preferencias ----
@@ -201,6 +201,13 @@ class TrashDialog(ModalBase):
         self._render()
 
     def _delete(self, cid):
+        # La papelera es la ultima red de seguridad: este borrado es irreversible
+        # (perfil, sesion y contrasenas guardadas), asi que siempre se confirma,
+        # aunque el usuario haya desactivado la confirmacion general.
+        if not ask(self, tr("Eliminar definitivamente"),
+                   tr("Esto borra el clon y su sesion para siempre, sin poder recuperarlo. "
+                      "¿Continuar?"), ok_text=tr("Eliminar"), danger=True):
+            return
         from ..core import trash
         trash.delete_forever(cid)
         self._render()
@@ -416,7 +423,9 @@ class HelpDialog(ModalBase):
              tr("El aislamiento por carpeta es comodidad, no una barrera de seguridad. "
                 "Para separacion real usa Sandboxie o una cuenta de Windows aparte.")),
             (tr("¿Donde estan mis datos?"),
-             tr("En la carpeta 'data' junto a la app. El boton 'Carpeta de datos' la abre.")),
+             tr("El .exe portable los guarda en %LOCALAPPDATA%\\AppCloner (asi mover o "
+                "actualizar el .exe no los borra); desde fuente, en la carpeta 'data' del "
+                "proyecto. El boton 'Carpeta de datos' abre la ruta real.")),
         ]
         for q, a in faq:
             ctk.CTkLabel(box, text=q, font=theme.font(13, "bold"), text_color=theme.TEXT,

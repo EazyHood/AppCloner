@@ -256,10 +256,37 @@ def _is_electron(target: str) -> bool:
     return False
 
 
+def squirrel_real_exe(target: str) -> str | None:
+    """Si `target` es el `Update.exe` de Squirrel, devuelve el .exe real mas nuevo.
+
+    Los accesos directos de Discord, GitHub Desktop y otras apps Squirrel apuntan
+    a `...\\<App>\\Update.exe`, no al ejecutable versionado `...\\app-x.y.z\\<App>.exe`.
+    Lanzar Update.exe abre el actualizador (no la app) y ademas se pierde la
+    deteccion de estrategia (cae en GENERIC y el clon compartiria la sesion real).
+    """
+    try:
+        p = Path(target)
+        if p.name.lower() != "update.exe":
+            return None
+        parent = p.parent
+        app_name = parent.name  # p. ej. 'Discord'
+        cands = [d / f"{app_name}.exe" for d in parent.glob("app-*")
+                 if (d / f"{app_name}.exe").exists()]
+        if cands:
+            newest = max(cands, key=lambda e: e.stat().st_mtime)
+            return str(newest)
+    except OSError:
+        pass
+    return None
+
+
 def resolve(target: str) -> Strategy:
     """Elige la estrategia para un ejecutable dado."""
     if not target:
         return GENERIC
+    real = squirrel_real_exe(target)
+    if real:
+        target = real
     base = _basename(target)
     for strat in NAMED:
         if base in strat.matches:

@@ -11,44 +11,76 @@ from __future__ import annotations
 import sys
 
 
+def _err(msg: str) -> None:
+    """Muestra un error de forma segura aunque no haya consola.
+
+    El .exe se compila con --windowed (sin consola) y los .lnk usan pythonw, asi
+    que sys.stderr es None: escribir en el sin comprobar lanza AttributeError y
+    PyInstaller mostraria un traceback cripticо en vez del mensaje real.
+    """
+    try:
+        if sys.stderr is not None:
+            sys.stderr.write(msg + "\n")
+            return
+    except Exception:
+        pass
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(0, msg, "AppCloner", 0x10)
+        except Exception:
+            pass
+
+
 def _launch(clone_id: str) -> int:
+    from .core import security
     from .core.launcher import LaunchError, launch
     from .core.model import CloneStore
     store = CloneStore()
     clone = store.get(clone_id)
     if clone is None:
-        sys.stderr.write(f"No existe el clon con id {clone_id}\n")
+        _err(f"No existe el clon con id {clone_id}")
         return 2
     if getattr(clone, "launch_mode", "normal") == "account":
-        sys.stderr.write("Este clon requiere una cuenta de Windows y contrasena; "
-                         "abrelo desde el gestor.\n")
+        _err("Este clon requiere una cuenta de Windows y contrasena; abrelo desde el gestor.")
         return 3
+    # Un clon bloqueado con PIN no debe abrirse sin verificarlo: por la ruta CLI
+    # (acceso directo, tarea programada, menu contextual) no hay dialogo donde
+    # pedirlo, asi que se exige abrirlo desde el gestor.
+    if getattr(clone, "locked", False) and security.has_pin():
+        _err("Este clon esta protegido con PIN; abrelo desde el gestor de AppCloner.")
+        return 4
     try:
         launch(clone)
     except LaunchError as exc:
-        sys.stderr.write(str(exc) + "\n")
+        _err(str(exc))
         return 1
     store.update(clone)
     return 0
 
 
 def _launch_profile(profile_id: str) -> int:
+    from .core import security
     from .core.launcher import LaunchError, launch
     from .core.model import CloneStore
     from .core.profiles import ProfileStore
     store = CloneStore()
     prof = ProfileStore().get(profile_id)
     if prof is None:
-        sys.stderr.write(f"No existe el perfil {profile_id}\n")
+        _err(f"No existe el perfil {profile_id}")
         return 2
+    has_pin = security.has_pin()
     for cid in prof.clone_ids:
         c = store.get(cid)
-        if c and getattr(c, "launch_mode", "normal") != "account":
-            try:
-                launch(c)
-                store.update(c)
-            except LaunchError:
-                pass
+        if not c or getattr(c, "launch_mode", "normal") == "account":
+            continue
+        if getattr(c, "locked", False) and has_pin:
+            continue   # clon protegido con PIN: se omite en el arranque por CLI
+        try:
+            launch(c)
+            store.update(c)
+        except LaunchError:
+            pass
     return 0
 
 
@@ -60,8 +92,20 @@ def _list() -> int:
     return 0
 
 
+def _selftest() -> int:
+    """Importa la app y sale 0. Sirve de smoke test del .exe empaquetado en CI."""
+    try:
+        from .ui import app  # noqa: F401
+        return 0
+    except Exception as exc:  # noqa: BLE001
+        _err(f"Selftest fallo: {exc}")
+        return 1
+
+
 def main() -> int:
     argv = sys.argv[1:]
+    if argv and argv[0] == "--selftest":
+        return _selftest()
     if argv and argv[0] in ("--launch", "-l") and len(argv) >= 2:
         return _launch(argv[1])
     if argv and argv[0] == "--profile" and len(argv) >= 2:

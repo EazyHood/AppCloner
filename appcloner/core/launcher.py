@@ -195,7 +195,9 @@ def launch(clone: Clone, full_sandbox: bool | None = None) -> subprocess.Popen:
         if not sandbox.is_available():
             raise LaunchError(tr("Sandboxie no esta instalado. Instala Sandboxie-Plus "
                                  "(gratis) o cambia el modo de aislamiento del clon."))
-        cmd = sandbox.wrap_command(getattr(clone, "sandbox_box", "DefaultBox"), cmd)
+        box = sandbox.box_for(clone)   # una caja por clon: aislamiento real entre clones
+        sandbox.ensure_box(box)
+        cmd = sandbox.wrap_command(box, cmd)
 
     try:
         proc = subprocess.Popen(cmd, env=env, cwd=workdir,
@@ -218,9 +220,11 @@ def launch_as_account(clone: Clone, account: str, password: str) -> int:
                              "'Editar' o 'Reubicar app' para elegir el .exe de nuevo.").format(
                                  target=clone.target))
     cmd = build_command(clone, target)
-    env = build_environment(clone)
+    # env=None: la cuenta destino aporta su propio perfil/AppData/registro (ese
+    # es el aislamiento). No propagamos os.environ del usuario actual (evita
+    # filtrar secretos y rutas de perfil inaccesibles a la otra cuenta).
     try:
-        pid = accounts.launch_as(account, password, cmd, str(Path(target).parent), env)
+        pid = accounts.launch_as(account, password, cmd, str(Path(target).parent), None)
     except OSError as exc:
         raise LaunchError(str(exc)) from exc
     clone.last_opened = datetime.now(timezone.utc).isoformat(timespec="seconds")

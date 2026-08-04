@@ -20,11 +20,17 @@ def _trash_dir() -> Path:
     return d
 
 
-def send_to_trash(clone_dict: dict) -> None:
-    """Guarda la config del clon y mueve su carpeta de perfil a la papelera."""
+def send_to_trash(clone_dict: dict) -> bool:
+    """Guarda la config del clon y mueve su carpeta de perfil a la papelera.
+
+    Devuelve True si el perfil quedo a salvo en la papelera. Si no se pudo
+    mover ni copiar (p. ej. archivos bloqueados por el clon en ejecucion), NO
+    se destruye el origen: se deja el perfil donde esta y se devuelve False,
+    para que el gestor avise en vez de perder la sesion sin remedio.
+    """
     cid = clone_dict.get("id")
     if not cid:
-        return
+        return False
     dest = _trash_dir() / cid
     if dest.exists():
         shutil.rmtree(dest, ignore_errors=True)
@@ -34,11 +40,20 @@ def send_to_trash(clone_dict: dict) -> None:
     (dest / "clone.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False),
                                      encoding="utf-8")
     profile = paths.profile_path(cid)
-    if profile.exists():
-        try:
-            shutil.move(str(profile), str(dest / "profile"))
-        except (OSError, shutil.Error):
-            shutil.rmtree(profile, ignore_errors=True)
+    if not profile.exists():
+        return True
+    try:
+        shutil.move(str(profile), str(dest / "profile"))
+        return True
+    except (OSError, shutil.Error):
+        pass
+    # El move fallo (p. ej. carpeta bloqueada): intentar copiar sin borrar el origen.
+    try:
+        shutil.copytree(profile, dest / "profile", dirs_exist_ok=True)
+    except (OSError, shutil.Error):
+        return False   # ni mover ni copiar: se preserva el perfil original intacto
+    shutil.rmtree(profile, ignore_errors=True)
+    return True
 
 
 def list_trash() -> list[dict]:

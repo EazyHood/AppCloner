@@ -42,8 +42,20 @@ jobs:
           --collect-all customtkinter --collect-all pystray
           --add-data "appcloner/assets;appcloner/assets"
           appcloner_main.py
+      - name: Smoke test exe (--selftest)
+        run: |
+          $p = Start-Process -FilePath dist\AppCloner.exe -ArgumentList '--selftest' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Write-Error "El exe fallo el selftest (codigo $($p.ExitCode))"; exit 1 }
+      - name: Checksums
+        run: |
+          Get-FileHash dist\AppCloner.exe -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash.ToLower())  AppCloner.exe" } |
+            Out-File -Encoding ascii dist\SHA256SUMS.txt
+          Get-Content dist\SHA256SUMS.txt
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: AppCloner-exe
-          path: dist/AppCloner.exe
+          path: |
+            dist/AppCloner.exe
+            dist/SHA256SUMS.txt

@@ -195,7 +195,8 @@ class CloneDialog(ModalBase):
         self.mode.pack(fill="x", **px)
         self.mode_extra = ctk.CTkFrame(body, fg_color="transparent")
         self.mode_extra.pack(fill="x", pady=(4, 2), **px)
-        self.sandbox_box = _entry(self.mode_extra, "DefaultBox")
+        self.sandbox_lbl = _label(self.mode_extra, tr("Caja de Sandboxie (vacio = una por clon)"))
+        self.sandbox_box = _entry(self.mode_extra, tr("automatica por clon"))
         self.account = _menu(self.mode_extra, [tr("(elige una cuenta)")])
         self.chk_sandbox = _check(body, tr("Aislamiento maximo (aisla tambien el perfil de usuario)"))
         self.chk_sandbox.pack(anchor="w", pady=(6, 4), **px)
@@ -249,9 +250,10 @@ class CloneDialog(ModalBase):
 
     def _mode_changed(self):
         val = self.mode.get()
-        self.sandbox_box.pack_forget(); self.account.pack_forget()
+        # Ocultar todos los extras; se crearon una sola vez (no acumular etiquetas).
+        self.sandbox_lbl.pack_forget(); self.sandbox_box.pack_forget(); self.account.pack_forget()
         if val == tr("Sandboxie"):
-            _label(self.mode_extra, tr("Caja de Sandboxie")).pack(anchor="w")
+            self.sandbox_lbl.pack(anchor="w")
             self.sandbox_box.pack(fill="x", pady=(4, 2))
             if not sandbox.is_available():
                 self.sandbox_box.configure(placeholder_text=tr("Sandboxie no detectado"))
@@ -275,7 +277,9 @@ class CloneDialog(ModalBase):
             self.proxy.insert(0, clone.proxy)
             self.ua.insert(0, clone.user_agent)
             self.disk_limit.delete(0, "end"); self.disk_limit.insert(0, str(clone.disk_limit_mb))
-            self.sandbox_box.insert(0, clone.sandbox_box or "DefaultBox")
+            # vacio = caja automatica por clon; solo se muestra si el usuario fijo una propia
+            if clone.sandbox_box and clone.sandbox_box.lower() != "defaultbox":
+                self.sandbox_box.insert(0, clone.sandbox_box)
             self.mode.set({"sandbox": tr("Sandboxie"), "account": tr("Otra cuenta de Windows")}.get(
                 clone.launch_mode, tr("Normal (carpeta)")))
             if clone.run_account:
@@ -360,7 +364,7 @@ class CloneDialog(ModalBase):
             "start_menu": bool(self.chk_startmenu.get()),
             "startup": bool(self.chk_startup.get()),
             "full_sandbox": bool(self.chk_sandbox.get()),
-            "launch_mode": mode, "sandbox_box": self.sandbox_box.get().strip() or "DefaultBox",
+            "launch_mode": mode, "sandbox_box": self.sandbox_box.get().strip(),
             "run_account": self.account.get() if mode == "account" else "",
             "proxy": self.proxy.get().strip(), "user_agent": self.ua.get().strip(),
             "monitor": monitor, "remember_window": bool(self.chk_remember.get()),
@@ -494,11 +498,24 @@ class DetailsDialog(ModalBase):
         running = app.manager.is_running(clone.id)
         rowinfo(tr("Aplicacion"), clone.target)
         rowinfo(tr("Estado"), tr("En ejecucion") if running else tr("Detenido"))
-        st = app.manager.stats_for(clone) if running else {}
-        if st:
-            rowinfo(tr("Memoria (RAM)"), f"{st.get('ram_mb', 0)} MB  ·  {st.get('procs', 0)} "
-                    + tr("procesos"))
-        rowinfo(tr("Tamano en disco"), f"{clone.profile_size_mb():.1f} MB")
+        # RAM (consulta a PowerShell) y tamano en disco (os.walk) pueden tardar
+        # varios segundos: se calculan en segundo plano para no congelar la app.
+        self._ram_val = ctk.CTkLabel(body, text="", font=theme.font(12), text_color=theme.TEXT,
+                                     anchor="w") if running else None
+        if running:
+            r = ctk.CTkFrame(body, fg_color="transparent"); r.pack(fill="x", padx=12, pady=3)
+            ctk.CTkLabel(r, text=tr("Memoria (RAM)"), font=theme.font(12, "bold"),
+                         text_color=theme.MUTED, width=140, anchor="w").pack(side="left")
+            self._ram_val = ctk.CTkLabel(r, text=tr("calculando…"), font=theme.font(12),
+                                         text_color=theme.MUTED, anchor="w")
+            self._ram_val.pack(side="left", fill="x", expand=True)
+        r2 = ctk.CTkFrame(body, fg_color="transparent"); r2.pack(fill="x", padx=12, pady=3)
+        ctk.CTkLabel(r2, text=tr("Tamano en disco"), font=theme.font(12, "bold"),
+                     text_color=theme.MUTED, width=140, anchor="w").pack(side="left")
+        self._size_val = ctk.CTkLabel(r2, text=tr("calculando…"), font=theme.font(12),
+                                      text_color=theme.MUTED, anchor="w")
+        self._size_val.pack(side="left", fill="x", expand=True)
+        self._load_heavy_async(running)
         rowinfo(tr("Tiempo de uso total"), format_duration(clone.total_seconds))
         rowinfo(tr("Veces abierto"), str(clone.usage_count or 0))
         rowinfo(tr("Ultima vez"), app.human_date(clone.last_opened))
@@ -518,6 +535,41 @@ class DetailsDialog(ModalBase):
         ctk.CTkButton(actions, text=tr("Verificar aislamiento"), height=40, fg_color=theme.INPUT,
                       hover_color=theme.CARD_HOVER, text_color=theme.TEXT, border_width=1,
                       border_color=theme.STROKE, command=self._verify).pack(side="left")
+
+    def _load_heavy_async(self, running):
+        import threading
+
+        def work():
+            from ..core.i18n import tr as _tr
+            size = None
+            try:
+                size = self.clone.profile_size_mb()
+            except Exception:
+                pass
+            st = {}
+            if running:
+                try:
+                    st = self.app.manager.stats_for(self.clone) or {}
+                except Exception:
+                    st = {}
+
+            def apply():
+                if not self.winfo_exists():
+                    return
+                if size is not None:
+                    self._size_val.configure(text=f"{size:.1f} MB", text_color=theme.TEXT)
+                if running and getattr(self, "_ram_val", None):
+                    if st:
+                        self._ram_val.configure(
+                            text=f"{st.get('ram_mb', 0)} MB  ·  {st.get('procs', 0)} " + _tr("procesos"),
+                            text_color=theme.TEXT)
+                    else:
+                        self._ram_val.configure(text="—", text_color=theme.MUTED)
+            try:
+                self.after(0, apply)
+            except Exception:
+                pass
+        threading.Thread(target=work, daemon=True).start()
 
     def _verify(self):
         ok, msg = self.app.manager.verify_isolation(self.clone)

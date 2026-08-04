@@ -10,6 +10,8 @@ from __future__ import annotations
 import subprocess
 import sys
 
+from . import syscmd
+
 NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 
 LOGON_WITH_PROFILE = 0x00000001
@@ -23,15 +25,22 @@ def list_local_accounts() -> list[str]:
     ps = ("Get-CimInstance Win32_UserAccount -Filter \"LocalAccount=True\" | "
           "Where-Object { $_.Disabled -eq $false } | ForEach-Object { $_.Name }")
     try:
-        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+        r = subprocess.run([syscmd.powershell(), "-NoProfile", "-NonInteractive", "-Command", ps],
                            capture_output=True, text=True, timeout=20, creationflags=NO_WINDOW)
         return [x.strip() for x in r.stdout.splitlines() if x.strip()]
     except (subprocess.SubprocessError, OSError):
         return []
 
 
-def launch_as(account: str, password: str, cmd: list[str], cwd: str, env: dict) -> int:
-    """Lanza `cmd` como `account`. Devuelve el PID. Lanza en caso de error."""
+def launch_as(account: str, password: str, cmd: list[str], cwd: str,
+              env: dict | None = None) -> int:
+    """Lanza `cmd` como `account`. Devuelve el PID. Lanza en caso de error.
+
+    Si `env` es None (recomendado en modo cuenta), se pasa lpEnvironment=NULL y
+    Windows construye el entorno a partir del PERFIL de la cuenta destino: asi la
+    app usa el AppData/registro de esa cuenta (aislamiento real) y no se filtra
+    el entorno del usuario actual (posibles tokens/API keys) a otra cuenta.
+    """
     import ctypes
     from ctypes import wintypes
 
@@ -54,24 +63,30 @@ def launch_as(account: str, password: str, cmd: list[str], cwd: str, env: dict) 
         _fields_ = [("hProcess", wintypes.HANDLE), ("hThread", wintypes.HANDLE),
                     ("dwProcessId", wintypes.DWORD), ("dwThreadId", wintypes.DWORD)]
 
-    # bloque de entorno UTF-16 (name=value\0 ... \0\0)
-    block = "".join(f"{k}={v}\0" for k, v in env.items()) + "\0"
-    env_buf = ctypes.create_unicode_buffer(block)
+    # Bloque de entorno solo si se pasa uno explicito; si no, NULL para que
+    # Windows use el entorno del perfil de la cuenta destino.
+    flags = 0
+    env_ptr = None
+    if env:
+        block = "".join(f"{k}={v}\0" for k, v in env.items()) + "\0"
+        env_buf = ctypes.create_unicode_buffer(block)
+        env_ptr = ctypes.cast(env_buf, ctypes.c_void_p)
+        flags = CREATE_UNICODE_ENVIRONMENT
 
     si = STARTUPINFO()
     si.cb = ctypes.sizeof(STARTUPINFO)
     pi = PROCESS_INFORMATION()
 
     cmdline = subprocess.list2cmdline(cmd)
-    advapi = ctypes.windll.advapi32
+    advapi = ctypes.WinDLL("advapi32", use_last_error=True)
     advapi.CreateProcessWithLogonW.restype = wintypes.BOOL
     ok = advapi.CreateProcessWithLogonW(
         user, domain, password, LOGON_WITH_PROFILE,
         None, ctypes.create_unicode_buffer(cmdline),
-        CREATE_UNICODE_ENVIRONMENT, ctypes.cast(env_buf, ctypes.c_void_p),
+        flags, env_ptr,
         cwd, ctypes.byref(si), ctypes.byref(pi))
     if not ok:
-        err = ctypes.get_last_error() or ctypes.GetLastError()
+        err = ctypes.get_last_error()
         raise OSError(f"CreateProcessWithLogonW fallo (codigo {err}). "
                       "Comprueba la cuenta y la contrasena.")
     pid = pi.dwProcessId

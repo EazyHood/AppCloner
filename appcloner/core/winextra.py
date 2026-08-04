@@ -1,8 +1,11 @@
 """Utilidades varias de Windows: color de acento, notificaciones toast, monitores."""
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
+
+from . import syscmd
 
 NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 
@@ -27,9 +30,13 @@ def windows_accent() -> str | None:
 
 
 # ---------------------------------------------------------------- toast nativo
+# El titulo y el mensaje se pasan por variables de entorno y se leen con $env:
+# dentro del script. NUNCA interpolarlos en la linea de -Command: PowerShell
+# ejecutaria como codigo cualquier metacaracter del nombre de un clon (RCE).
 _TOAST_PS = r"""
-param($Title, $Msg)
-try {{
+$Title = [string]$env:APPCLONER_TOAST_TITLE
+$Msg = [string]$env:APPCLONER_TOAST_MSG
+try {
   [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime] | Out-Null
   $tpl = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02)
   $texts = $tpl.GetElementsByTagName("text")
@@ -38,7 +45,7 @@ try {{
   $toast = [Windows.UI.Notifications.ToastNotification]::new($tpl)
   $notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier("AppCloner")
   $notifier.Show($toast)
-}} catch {{ }}
+} catch { }
 """
 
 
@@ -46,11 +53,13 @@ def toast(title: str, message: str) -> None:
     """Muestra una notificacion nativa de Windows (silenciosa si falla)."""
     if sys.platform != "win32":
         return
+    env = dict(os.environ)
+    env["APPCLONER_TOAST_TITLE"] = title or ""
+    env["APPCLONER_TOAST_MSG"] = message or ""
     try:
         subprocess.Popen(
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command",
-             _TOAST_PS, "-Title", title, "-Msg", message],
-            creationflags=NO_WINDOW)
+            [syscmd.powershell(), "-NoProfile", "-NonInteractive", "-Command", _TOAST_PS],
+            creationflags=NO_WINDOW, env=env)
     except OSError:
         pass
 
