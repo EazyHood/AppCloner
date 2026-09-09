@@ -2,7 +2,7 @@
 ; Luego abre este .iss con Inno Setup Compiler (gratis) y pulsa Compilar.
 
 #define MyAppName "AppCloner"
-#define MyAppVersion "4.1.0"
+#define MyAppVersion "4.2.0"
 #define MyAppPublisher "EazyHood"
 #define MyAppURL "https://github.com/EazyHood/AppCloner"
 #define MyAppExeName "AppCloner.exe"

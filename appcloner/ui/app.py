@@ -15,7 +15,17 @@ import customtkinter as ctk
 from PIL import Image
 
 from .. import __version__
-from ..core import clipboard, i18n, icons, paths, schedule, security, updates, winextra
+from ..core import (
+    clipboard,
+    i18n,
+    icons,
+    paths,
+    schedule,
+    security,
+    selfupdate,
+    updates,
+    winextra,
+)
 from ..core.i18n import tr
 from ..core.launcher import LaunchError
 from ..core.manager import Manager
@@ -303,12 +313,22 @@ class App(ctk.CTk):
 
     def _startup_tasks(self):
         self.manager.trash_purge(int(self.settings.get("trash_days") or 30))
+        # Lo primero, contar como fue la actualizacion anterior (si la hubo) y
+        # barrer sus restos. Antes de ofrecer otra.
+        self._report_update_result()
+        try:
+            selfupdate.cleanup()
+        except Exception:
+            pass
         # Calcular tamanos en disco en segundo plano: os.walk sobre perfiles de
         # varios GB no debe correr en el hilo de UI (congelaria la ventana).
         threading.Thread(target=self._refresh_sizes_bg, daemon=True).start()
         if self.settings.get("minimize_to_tray") and self.tray.available():
             self.tray.start()
-        if self.settings.get("check_updates"):
+        if selfupdate.pending():
+            # Quedo lista en una sesion anterior y no se llego a cerrar la app.
+            self.after(600, self._ready_banner)
+        elif self.settings.get("check_updates"):
             threading.Thread(target=self._check_updates_bg, daemon=True).start()
         if not self.settings.get("first_run_done"):
             self.settings.set("first_run_done", True)
@@ -1539,34 +1559,141 @@ class App(ctk.CTk):
     def _check_updates_bg(self):
         info = updates.check_latest()
         if info and info.get("newer"):
-            self.after(0, lambda: self._show_update_banner(info))
+            self.after(0, lambda: self._on_update_found(info, quiet=True))
 
     def _check_updates_now(self):
         self._run_busy(tr("Buscando actualizaciones…"), updates.check_latest, self._updates_result)
 
     def _updates_result(self, info):
         if info and info.get("newer"):
-            self._show_update_banner(info)
+            self._on_update_found(info, quiet=False)
         elif info:
             self._toast(tr("Ya tienes la ultima version"), theme.GREEN)
         else:
             self._toast(tr("No se pudo comprobar"), theme.AMBER)
 
-    def _show_update_banner(self, info):
+    # ------------------------------------------------ actualizacion automatica
+    def _on_update_found(self, info, quiet: bool):
+        """Hay version nueva: descargarla si se puede, o solo avisar.
+
+        Descargar no es instalar. La version nueva se deja verificada y a la
+        espera, y se aplica al cerrar la app; nunca se sustituye el ejecutable
+        mientras se esta usando (ver `core/selfupdate`).
+        """
+        self._update_info = info
+        can, why = selfupdate.can_self_update()
+        if not can or not self.settings.get("auto_update"):
+            self._update_banner(tr("Nueva version disponible: {v}").format(v=info["version"]),
+                                detail=why if not can else "",
+                                action=(tr("Descargar"), lambda: self._open_url(info["url"])))
+            return
+        if selfupdate.pending():
+            self._ready_banner()
+            return
+        self._update_banner(tr("Descargando la version {v}…").format(v=info["version"]),
+                            progress=True)
+        threading.Thread(target=self._download_update_bg, args=(info,), daemon=True).start()
+
+    def _download_update_bg(self, info):
+        def on_progress(done, total):
+            frac = (done / total) if total else 0.0
+            try:
+                self.after(0, lambda: self._update_progress(frac))
+            except Exception:
+                pass
+        try:
+            selfupdate.stage(info, on_progress=on_progress)
+        except Exception as exc:      # noqa: BLE001
+            msg = str(exc)
+            try:
+                self.after(0, lambda: self._update_banner(
+                    tr("No se pudo preparar la actualizacion: {error}").format(error=msg),
+                    action=(tr("Descargar"), lambda: self._open_url(info["url"]))))
+            except Exception:
+                pass
+            return
+        try:
+            self.after(0, self._ready_banner)
+        except Exception:
+            pass
+
+    def _ready_banner(self):
+        mark = selfupdate.pending()
+        if not mark:
+            return
+        self._update_banner(
+            tr("Version {v} lista: se instala al cerrar AppCloner.").format(v=mark["version"]),
+            action=(tr("Reiniciar ahora"), self._restart_with_update))
+
+    def _restart_with_update(self):
+        if self.manager.running_count() and not ask(
+                self, tr("Reiniciar para actualizar"),
+                tr("Hay clones abiertos. Se quedaran abiertos, solo se reinicia el "
+                   "gestor de AppCloner. ¿Seguir?"), ok_text=tr("Reiniciar")):
+            return
+        if not selfupdate.launch_helper(relaunch=True):
+            self._toast(tr("No hay ninguna actualizacion lista"), theme.AMBER)
+            return
+        # El ayudante espera a que este proceso muera para sustituir el .exe.
+        self.quit_app()
+
+    def _update_banner(self, text, detail="", action=None, progress=False):
         for w in self.banner.winfo_children():
             w.destroy()
-        self.banner.configure(height=44)
+        self.banner.configure(height=64 if detail else 44)
         try:
             self.banner.pack(fill="x", before=self._topbar)
         except Exception:
             self.banner.pack(fill="x")
-        ctk.CTkLabel(self.banner, text=tr("Nueva version disponible: {v}").format(v=info["version"]),
-                     font=theme.font(12, "bold"), text_color=theme.ACCENT).pack(side="left", padx=16, pady=8)
-        ctk.CTkButton(self.banner, text=tr("Descargar"), height=30, font=theme.font(11), fg_color=theme.ACCENT,
-                      hover_color=theme.ACCENT_HOVER, text_color=theme.ON_ACCENT,
-                      command=lambda: self._open_url(info["url"])).pack(side="right", padx=8, pady=7)
-        ctk.CTkButton(self.banner, text="✕", width=30, height=30, fg_color="transparent", hover_color=theme.CARD_HOVER,
-                      text_color=theme.MUTED, command=lambda: self.banner.pack_forget()).pack(side="right", padx=6)
+        box = ctk.CTkFrame(self.banner, fg_color="transparent")
+        box.pack(side="left", padx=16, pady=6, fill="x", expand=True)
+        ctk.CTkLabel(box, text=text, font=theme.font(12, "bold"), text_color=theme.ACCENT,
+                     anchor="w", justify="left", wraplength=620).pack(anchor="w")
+        if detail:
+            ctk.CTkLabel(box, text=detail, font=theme.font(11), text_color=theme.MUTED,
+                         anchor="w", justify="left", wraplength=620).pack(anchor="w")
+        self._update_bar = None
+        if progress:
+            self._update_bar = ctk.CTkProgressBar(box, height=6, width=260,
+                                                  progress_color=theme.ACCENT,
+                                                  fg_color=theme.STROKE_SOFT)
+            self._update_bar.set(0)
+            self._update_bar.pack(anchor="w", pady=(4, 0))
+        ctk.CTkButton(self.banner, text="✕", width=30, height=30, fg_color="transparent",
+                      hover_color=theme.CARD_HOVER, text_color=theme.MUTED,
+                      command=lambda: self.banner.pack_forget()).pack(side="right", padx=6)
+        if action:
+            label, cmd = action
+            ctk.CTkButton(self.banner, text=label, height=30, font=theme.font(11),
+                          fg_color=theme.ACCENT, hover_color=theme.ACCENT_HOVER,
+                          text_color=theme.ON_ACCENT,
+                          command=cmd).pack(side="right", padx=8, pady=7)
+
+    def _update_progress(self, fraction):
+        bar = getattr(self, "_update_bar", None)
+        if bar is not None:
+            try:
+                bar.set(max(0.0, min(1.0, fraction)))
+            except Exception:
+                pass
+
+    def _report_update_result(self):
+        """Cuenta como fue el ayudante de la ultima actualizacion.
+
+        Una actualizacion que falla en silencio deja al usuario creyendo que esta
+        al dia. El ayudante deja el resultado en un archivo y se lee aqui.
+        """
+        res = selfupdate.take_result()
+        if not res:
+            return
+        if res.get("ok"):
+            self._toast(tr("AppCloner se actualizo a la version {v}").format(
+                v=__version__), theme.GREEN)
+        else:
+            alert(self, tr("La actualizacion no se pudo aplicar"),
+                  tr("El ejecutable no se pudo sustituir, asi que sigues en la "
+                     "version {v}. Motivo:\n\n{error}").format(
+                         v=__version__, error=res.get("error") or "?"))
 
     def _open_url(self, url):
         try:
@@ -1598,6 +1725,14 @@ class App(ctk.CTk):
             self.tray.stop()
         except Exception:
             pass
+        # Aqui se instala la version nueva: la app se esta cerrando, asi que el
+        # ayudante puede sustituir el .exe sin quitarle nada de las manos a nadie.
+        # `launch_helper` borra la marca, de modo que llamar dos veces no duplica.
+        if self.settings.get("auto_update"):
+            try:
+                selfupdate.launch_helper(relaunch=False)
+            except Exception:
+                pass
         self.destroy()
 
 

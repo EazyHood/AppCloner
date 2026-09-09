@@ -17,6 +17,11 @@ _DEFAULTS = {
     "trash_days": 30,        # retencion de la papelera
     "confirm_delete": True,  # pedir confirmacion al eliminar
     "check_updates": True,   # comprobar actualizaciones al arrancar
+    # Descargar la version nueva, comprobar su SHA256 y dejarla lista; se instala
+    # al cerrar la app (o al pulsar «Reiniciar ahora»), nunca de golpe mientras
+    # se esta usando. Solo aplica al .exe portable: desde fuente, con winget o
+    # instalado en Program Files no se toca nada (ver core/selfupdate.py).
+    "auto_update": True,
     "minimize_to_tray": False,  # cerrar la ventana -> a la bandeja
     "notifications": True,   # notificaciones nativas de Windows
     "first_run_done": False, # ya se mostro el asistente de bienvenida

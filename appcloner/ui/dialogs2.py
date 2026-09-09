@@ -46,6 +46,18 @@ class PreferencesDialog(ModalBase):
         self.upd = _check(body, tr("Comprobar actualizaciones al arrancar")); self.upd.pack(anchor="w", pady=(2, 2), **px)
         if self.s.get("check_updates"):
             self.upd.select()
+        self.autoupd = _check(body, tr("Instalar las actualizaciones automaticamente"))
+        self.autoupd.pack(anchor="w", pady=(2, 0), **px)
+        if self.s.get("auto_update"):
+            self.autoupd.select()
+        from ..core import selfupdate
+        can, why = selfupdate.can_self_update()
+        nota = (tr("Se descarga y se comprueba su SHA256; se instala al cerrar la app.")
+                if can else why)
+        ctk.CTkLabel(body, text=nota, font=theme.font(11),
+                     text_color=theme.MUTED if can else theme.AMBER, anchor="w",
+                     justify="left", wraplength=470).pack(anchor="w", padx=(34, 12),
+                                                          pady=(0, 6))
         self.cdel = _check(body, tr("Pedir confirmacion al eliminar")); self.cdel.pack(anchor="w", pady=(2, 2), **px)
         if self.s.get("confirm_delete"):
             self.cdel.select()
@@ -105,6 +117,7 @@ class PreferencesDialog(ModalBase):
         self.s.set("notifications", bool(self.notif.get()))
         self.s.set("minimize_to_tray", bool(self.tray.get()))
         self.s.set("check_updates", bool(self.upd.get()))
+        self.s.set("auto_update", bool(self.autoupd.get()))
         self.s.set("confirm_delete", bool(self.cdel.get()))
         try:
             self.s.set("trash_days", max(0, int(self.trash.get() or "30")))
@@ -421,6 +434,17 @@ class HelpDialog(ModalBase):
              tr("Clic derecho en el clon que quieres cambiar, Duplicar, y ahi «Copiar "
                 "aqui la sesion de otro clon». Reemplaza su sesion por la del clon "
                 "que elijas; los dos tienen que estar cerrados.")),
+            (tr("¿Se actualiza sola?"),
+             tr("Si, el .exe portable. Comprueba si hay version nueva, la descarga "
+                "en segundo plano, comprueba su SHA256 y la instala AL CERRAR "
+                "AppCloner, nunca mientras la usas. Puedes apagarlo en "
+                "Preferencias. Si la instalaste con winget o en Program Files no "
+                "se toca sola: te dice como actualizarla.")),
+            (tr("No puedo descargar el .exe. ¿Hay otra forma?"),
+             tr("Si: baja el codigo (el zip «-python» de la release) y haz doble "
+                "clic en AppCloner.py. Necesita Python 3.10 o mas nuevo; el resto "
+                "lo instala solo, preguntandote antes. Es la via cuando el "
+                "navegador o el antivirus bloquean el ejecutable.")),
             (tr("¿Hay atajos de teclado?"),
              tr("Ctrl+N nuevo clon · Ctrl+D duplicar el seleccionado · Ctrl+V crear un "
                 "clon con la app que tengas copiada · Ctrl+A seleccionar todo · Ctrl+F "

@@ -30,8 +30,22 @@ Professional UI with light / dark / system themes, soft shadows, and 6 languages
 
 - **Portable:** download `AppCloner.exe` from the [latest release](https://github.com/EazyHood/AppCloner/releases/latest).
   No Python or install needed — just double-click.
+- **No `.exe`? Run it with Python.** Download the source (the
+  `AppCloner-vX.Y.Z-python.zip` attached to the release, or the repository zip),
+  unzip it, and **double-click `AppCloner.py`**. It checks your Python, offers to
+  install the two packages it needs with pip into your user folder, hides the
+  console and opens the app. Needs Python 3.10 or newer. This is the way in when
+  the browser blocks the executable, the antivirus deletes it, SmartScreen warns
+  about an unsigned binary, or the network refuses `.exe` downloads.
 - **Installer:** an `AppCloner-Setup.exe` (creates shortcuts) is coming soon.
 - **winget** (once published): `winget install EazyHood.AppCloner`.
+
+**It keeps itself up to date.** The portable `.exe` checks for new releases,
+downloads them in the background, verifies the SHA256 published with the release,
+and installs it **when you close AppCloner** — never underneath you while you are
+working. There is a *Restart now* button if you would rather not wait, and an
+*Install updates automatically* switch in Preferences. Installed through winget or
+into Program Files, it does not touch itself and tells you how to update instead.
 
 **Requirements:** Windows 10/11 (64-bit). Portable `.exe` is ~33 MB.
 
@@ -43,6 +57,9 @@ Professional UI with light / dark / system themes, soft shadows, and 6 languages
   (see *From source / build*), and check the release with
   [VirusTotal](https://www.virustotal.com/) if in doubt.
 - Verify your download against the `SHA256SUMS.txt` published with each release.
+  The built-in updater does exactly that, and refuses to install anything whose
+  hash does not match.
+- None of this applies to the Python route above: there is no binary to flag.
 
 ## Features
 
@@ -103,6 +120,8 @@ Professional UI with light / dark / system themes, soft shadows, and 6 languages
   the same app.
 - System tray, native notifications, update notice.
 - Export/import the whole configuration.
+- Automatic updates with SHA256 verification; `appcloner --update` from the
+  command line.
 - 6 languages and accessibility (UI scale, high contrast, reduce motion).
 - Shortcuts: Ctrl+N new, **Ctrl+D duplicate**, **Ctrl+V paste an app**,
   **Ctrl+A select all**, Ctrl+F search, F5 refresh, Ctrl+Q close all,

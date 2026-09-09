@@ -99,6 +99,43 @@ def _list() -> int:
     return 0
 
 
+def _update(apply_now: bool) -> int:
+    """Comprueba, descarga y verifica la version nueva desde la consola.
+
+    Con `apply_now` deja el ayudante lanzado: sustituira el .exe en cuanto este
+    proceso termine (no antes; ver `core/selfupdate`).
+    """
+    from .core import selfupdate, updates
+    info = updates.check_latest()
+    if not info:
+        _err("No se pudo comprobar si hay una version nueva.")
+        return 1
+    if not info.get("newer"):
+        _err(f"Ya tienes la ultima version ({info['current']}).")
+        return 0
+    can, why = selfupdate.can_self_update()
+    if not can:
+        _err(f"Hay una version nueva ({info['version']}), pero no se puede instalar "
+             f"sola aqui:\n{why}\n\n{info['url']}")
+        return 2
+    mark = selfupdate.pending()
+    if not mark:
+        try:
+            mark = selfupdate.stage(info)
+        except Exception as exc:  # noqa: BLE001
+            _err(f"No se pudo preparar la actualizacion: {exc}")
+            return 3
+    if not apply_now:
+        _err(f"Version {mark['version']} descargada y verificada. Se instalara al "
+             f"cerrar AppCloner.")
+        return 0
+    if not selfupdate.launch_helper(relaunch=False):
+        _err("No se pudo lanzar el instalador de la actualizacion.")
+        return 4
+    _err(f"Instalando la version {mark['version']}…")
+    return 0
+
+
 def _selftest() -> int:
     """Importa la app y sale 0. Sirve de smoke test del .exe empaquetado en CI."""
     try:
@@ -116,6 +153,8 @@ _USAGE = """AppCloner {version} - clona apps de Windows con sesiones independien
   appcloner --profile ID        lanza un perfil de arranque (grupo de clones)
   appcloner --clone RUTA        abre el gestor con Nuevo clon precargado
   appcloner --list              lista los clones y su metodo de aislamiento
+  appcloner --update            busca, descarga y verifica la version nueva
+  appcloner --update --now      y la instala al terminar este proceso
   appcloner --version           muestra la version
   appcloner --help              muestra esta ayuda
 """
@@ -139,6 +178,8 @@ def main() -> int:
         return 0
     if argv and argv[0] == "--selftest":
         return _selftest()
+    if argv and argv[0] == "--update":
+        return _update("--now" in argv[1:])
     if argv and argv[0] in ("--launch", "-l") and len(argv) >= 2:
         return _launch(argv[1])
     if argv and argv[0] == "--profile" and len(argv) >= 2:

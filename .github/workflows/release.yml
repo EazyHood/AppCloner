@@ -1,0 +1,92 @@
+# Publica la release al empujar una etiqueta `vX.Y.Z`.
+#
+# Existe por la actualizacion automatica: el actualizador de la app se niega a
+# instalar nada que no traiga su `SHA256SUMS.txt`, asi que la release TIENE que
+# llevar el `.exe` y su suma, y las dos generadas por la misma corrida. Hacerlo a
+# mano invita a subir un hash que no corresponde al binario, que es justo lo que
+# rompe la actualizacion de todos los usuarios a la vez.
+#
+# La release sale como BORRADOR a proposito: el ultimo clic (revisar las notas y
+# publicar) es de una persona.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Check the tag matches the version in the code
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}" -replace '^v',''
+          $code = (python -c "import appcloner; print(appcloner.__version__)").Trim()
+          if ($tag -ne $code) {
+            Write-Error "La etiqueta ($tag) no coincide con __version__ ($code)."
+            exit 1
+          }
+          "Version $code"
+
+      - name: Lint and tests
+        run: |
+          pip install ruff pytest
+          ruff check appcloner tests
+          pytest -q
+
+      - name: Build exe
+        run: >
+          pyinstaller --noconfirm --clean --onefile --windowed --name AppCloner
+          --icon "appcloner/assets/appcloner.ico"
+          --collect-all customtkinter --collect-all pystray
+          --add-data "appcloner/assets;appcloner/assets"
+          appcloner_main.py
+
+      - name: Smoke test exe (--selftest)
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist\AppCloner.exe -ArgumentList '--selftest' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Write-Error "El exe fallo el selftest (codigo $($p.ExitCode))"; exit 1 }
+
+      - name: Checksums
+        shell: pwsh
+        run: |
+          Get-FileHash dist\AppCloner.exe -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash.ToLower())  AppCloner.exe" } |
+            Out-File -Encoding ascii dist\SHA256SUMS.txt
+          Get-Content dist\SHA256SUMS.txt
+
+      - name: Source zip (para quien no puede bajar el .exe)
+        shell: pwsh
+        run: |
+          $name = "AppCloner-${{ github.ref_name }}-python.zip"
+          $items = @('appcloner', 'AppCloner.py', 'appcloner_main.py',
+                     'requirements.txt', 'README.md', 'CHANGELOG.md', 'LICENSE')
+          Compress-Archive -Path $items -DestinationPath "dist\$name" -Force
+          Get-Item "dist\$name" | Select-Object Name, Length
+
+      - name: Draft release with the exe, its checksum and the Python zip
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${{ github.ref_name }}" `
+            --draft `
+            --title "AppCloner ${{ github.ref_name }}" `
+            --notes "Ver CHANGELOG.md. Verifica la descarga con SHA256SUMS.txt." `
+            (Get-ChildItem dist\AppCloner.exe, dist\SHA256SUMS.txt, dist\*-python.zip |
+               ForEach-Object { $_.FullName })
