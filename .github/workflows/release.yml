@@ -73,20 +73,70 @@ jobs:
       - name: Source zip (para quien no puede bajar el .exe)
         shell: pwsh
         run: |
+          # Se copia a una carpeta intermedia y se limpia antes de comprimir:
+          # `Compress-Archive` no sabe excluir, y los tests de arriba ya han
+          # dejado __pycache__ por todo el paquete. Medido en local: 43 de 102
+          # entradas eran cache, y son .pyc de una version de Python que el que
+          # descargue el zip probablemente no tenga.
           $name = "AppCloner-${{ github.ref_name }}-python.zip"
+          $stage = "build\pyzip"
+          if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+          New-Item -ItemType Directory -Force $stage | Out-Null
           $items = @('appcloner', 'AppCloner.py', 'appcloner_main.py',
                      'requirements.txt', 'README.md', 'CHANGELOG.md', 'LICENSE')
-          Compress-Archive -Path $items -DestinationPath "dist\$name" -Force
+          Copy-Item -Path $items -Destination $stage -Recurse -Force
+          Get-ChildItem $stage -Recurse -Force -Directory -Filter '__pycache__' |
+            Remove-Item -Recurse -Force
+          Compress-Archive -Path "$stage\*" -DestinationPath "dist\$name" -Force
           Get-Item "dist\$name" | Select-Object Name, Length
+          # El zip tiene que ARRANCAR, no solo existir.
+          $probe = "build\pyzip-check"
+          if (Test-Path $probe) { Remove-Item $probe -Recurse -Force }
+          Expand-Archive "dist\$name" -DestinationPath $probe
+          $env:APPCLONER_NO_DIALOGS = "1"
+          $p = Start-Process -FilePath python -ArgumentList "$probe\AppCloner.py", "--selftest" `
+                 -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0) {
+            Write-Error "El zip de Python no arranca (codigo $($p.ExitCode))"; exit 1
+          }
+
+      - name: Release notes from the CHANGELOG
+        shell: pwsh
+        run: |
+          # La seccion de esta version, tal cual, en vez de un «ver CHANGELOG».
+          $tag = "${{ github.ref_name }}"
+          $lines = Get-Content CHANGELOG.md
+          $start = ($lines | Select-String -Pattern "^## $([regex]::Escape($tag)) " -List)
+          if (-not $start) {
+            $start = ($lines | Select-String -Pattern "^## $([regex]::Escape($tag))$" -List)
+          }
+          if (-not $start) { Write-Error "No hay seccion $tag en CHANGELOG.md"; exit 1 }
+          $i = $start.LineNumber            # 1-based: ya apunta a la linea siguiente
+          $out = New-Object System.Collections.Generic.List[string]
+          while ($i -lt $lines.Count -and $lines[$i] -notmatch '^## ') {
+            $out.Add($lines[$i]); $i++
+          }
+          $head = "Descarga `AppCloner.exe` y comprueba su SHA256 contra " +
+                  "``SHA256SUMS.txt``. Si no puedes bajar el .exe, usa el zip " +
+                  "``-python.zip``: descomprimelo y haz doble clic en ``AppCloner.py``."
+          Set-Content -Path notes.md -Value (@($head, "") + $out) -Encoding UTF8
+          Get-Content notes.md | Select-Object -First 6
 
       - name: Draft release with the exe, its checksum and the Python zip
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "${{ github.ref_name }}" `
-            --draft `
-            --title "AppCloner ${{ github.ref_name }}" `
-            --notes "Ver CHANGELOG.md. Verifica la descarga con SHA256SUMS.txt." `
-            (Get-ChildItem dist\AppCloner.exe, dist\SHA256SUMS.txt, dist\*-python.zip |
-               ForEach-Object { $_.FullName })
+          # Los archivos se resuelven a un array ANTES de llamar a gh: pasar una
+          # expresion entre parentesis como ultimo argumento de un ejecutable
+          # nativo depende de como parsee la linea, y esto no es sitio para
+          # depender de eso.
+          $files = @(Get-ChildItem dist\AppCloner.exe, dist\SHA256SUMS.txt,
+                                   dist\*-python.zip | ForEach-Object { $_.FullName })
+          if ($files.Count -ne 3) {
+            Write-Error "Esperaba 3 archivos para la release, hay $($files.Count)"
+            exit 1
+          }
+          $files
+          gh release create "${{ github.ref_name }}" --draft `
+            --title "AppCloner ${{ github.ref_name }}" --notes-file notes.md $files
