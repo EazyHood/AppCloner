@@ -126,8 +126,140 @@ class Manager:
             clone.icon = self._icon_for(clone.target)
         self.store.update(clone)
 
-    def duplicate(self, clone: Clone) -> Clone | None:
-        return self.store.duplicate(clone.id)
+    # --- duplicar -----------------------------------------------------------
+    def suggest_name(self, base: str) -> str:
+        """Siguiente nombre libre a partir de `base` («Cuenta 4» -> «Cuenta 5»)."""
+        from . import duplicate as dup
+        return dup.suggest_name(base, self.store.names())
+
+    def suggest_names(self, base: str, count: int) -> list[str]:
+        from . import duplicate as dup
+        return dup.suggest_names(base, self.store.names(), count)
+
+    def session_estimate(self, clone: Clone, include_cache: bool = False) -> tuple[int, float]:
+        """(archivos, MB) que ocuparia copiar la sesion de este clon."""
+        from . import duplicate as dup
+        n, size = dup.estimate(clone.id, include_cache)
+        return n, round(size / (1024 * 1024), 1)
+
+    def can_copy_session(self, clone: Clone) -> tuple[bool, str]:
+        """(se_puede, motivo) para copiar la sesion de `clone` a otro clon.
+
+        Copiar la carpeta de una app en marcha da bases SQLite a medio escribir:
+        el clon nuevo arrancaria con una sesion corrupta y sin explicacion. Pero la
+        pregunta correcta es si ESTE perfil esta abierto, no si la app lo esta: con
+        `_app_still_alive` no se podria duplicar un clon de Chrome mientras tienes
+        tu Chrome normal abierto, que no tiene nada que ver. Se combinan el PID
+        rastreado y el cerrojo del propio perfil (`duplicate.profile_in_use`).
+        """
+        from . import duplicate as dup
+        from .i18n import tr
+        if self.is_running(clone.id) or dup.profile_in_use(clone.id):
+            return False, tr("«{name}» esta abierta. Cierrala para poder copiar su "
+                             "sesion sin dejarla a medias.").format(name=clone.name)
+        if not dup.has_session(clone.id):
+            return False, tr("«{name}» todavia no tiene sesion que copiar: abrela, "
+                             "inicia sesion una vez y vuelve a duplicarla.").format(
+                                 name=clone.name)
+        return True, ""
+
+    def session_risk(self, clone: Clone) -> str:
+        """Aviso (no bloqueo) si la copia podria salir a medias. "" si no lo hay.
+
+        Caso real: el clon cedio a una instancia viva y su PID rastreado murio, asi
+        que `is_running` dice que no y el perfil sigue escribiendose. No se puede
+        confirmar, pero si hay procesos de esa app conviene decirlo antes de copiar.
+        """
+        from .i18n import tr
+        if self._app_still_alive(clone):
+            return tr("Hay procesos de esta app en marcha. Si alguno es este clon, "
+                      "cierralo antes de copiar o la sesion puede salir a medias.")
+        return ""
+
+    def duplicate(self, clone: Clone, name: str | None = None, copies: int = 1,
+                  copy_session: bool = False, include_cache: bool = False,
+                  accent: str | None = None, shortcuts_too: bool | None = None,
+                  names: list[str] | None = None,
+                  on_progress=None, cancel=None) -> list[Clone]:
+        """Duplica un clon `copies` veces. Devuelve los clones creados.
+
+        Con `copy_session=True` el duplicado nace con la sesion del original ya
+        dentro: abre la app y ya esta dentro de la misma cuenta, sin volver a
+        iniciar sesion. Es el caso que la gente pide de verdad al «duplicar», y el
+        que antes habia que hacer a mano copiando carpetas (y salia mal, porque
+        los cerrojos de instancia unica viajaban en la copia).
+
+        `on_progress(indice_clon, total_clones, hechos, total_archivos)` sirve para
+        pintar una barra; `cancel` es un `threading.Event` que la detiene.
+        """
+        from . import duplicate as dup
+
+        if names:
+            names = [str(n).strip() for n in names if str(n).strip()]
+        if not names:
+            copies = max(1, int(copies))
+            names = ([name.strip()] if (name and copies == 1)
+                     else self.suggest_names(name or clone.name, copies))
+        copies = len(names)
+        out: list[Clone] = []
+        for i, nm in enumerate(names):
+            if cancel is not None and cancel.is_set():
+                break
+            new = self.store.duplicate(clone.id, name=nm,
+                                       accent=accent if copies == 1 else None)
+            if not new:
+                break
+            if copy_session:
+                def prog(done, total, _n, _i=i):
+                    if on_progress:
+                        on_progress(_i, len(names), done, total)
+                rep = dup.copy_profile(clone.id, new.id, include_cache=include_cache,
+                                       on_progress=prog, cancel=cancel)
+                new.session_copied = rep.files > 0 and not rep.cancelled
+                new.last_size_mb = -1.0
+                logs.log("duplicate_session", f"{rep.files} files / {rep.mb} MB", new.name)
+            if shortcuts_too is not None:
+                new.desktop_shortcut = bool(shortcuts_too)
+                new.start_menu = new.startup = False
+            self.store.update(new)
+            if new.desktop_shortcut or new.start_menu or new.startup:
+                try:
+                    self.sync_all_shortcuts(new)
+                except Exception:      # un .lnk fallido no invalida el duplicado
+                    pass
+            logs.log("duplicate", clone.name, new.name)
+            out.append(new)
+            # Tic por clon terminado: sin esto la barra se quedaba a cero cuando no
+            # habia sesion que copiar (no se llamaba a on_progress ni una vez).
+            if on_progress:
+                on_progress(i + 1, copies, 0, 0)
+        return out
+
+    def copy_session_into(self, src: Clone, dst: Clone, include_cache: bool = False,
+                          on_progress=None, cancel=None):
+        """Reemplaza la sesion de `dst` por una copia de la de `src`.
+
+        Los dos clones tienen que estar cerrados: el origen para que la copia no
+        salga a medias, y el destino porque su carpeta se borra antes de escribir.
+        """
+        from . import duplicate as dup
+        from .i18n import tr
+        if src.id == dst.id:
+            raise ValueError(tr("El origen y el destino son el mismo clon."))
+        ok, why = self.can_copy_session(src)
+        if not ok:
+            raise ValueError(why)
+        if self.is_running(dst.id) or dup.profile_in_use(dst.id):
+            raise ValueError(tr("«{name}» esta abierta. Cierrala antes de "
+                                "sobrescribir su sesion.").format(name=dst.name))
+        dup.clear_profile(dst.id)
+        rep = dup.copy_profile(src.id, dst.id, include_cache=include_cache,
+                               on_progress=on_progress, cancel=cancel)
+        dst.session_copied = rep.files > 0 and not rep.cancelled
+        dst.last_size_mb = -1.0
+        self.store.update(dst)
+        logs.log("copy_session", f"{src.name} -> {dst.name}", f"{rep.files} / {rep.mb} MB")
+        return rep
 
     def reset_session(self, clone: Clone) -> None:
         self.store.wipe_profile(clone.id)

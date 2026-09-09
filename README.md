@@ -46,11 +46,27 @@ Professional UI with light / dark / system themes, soft shadows, and 6 languages
 
 ## Features
 
+**Duplicating a clone**
+- One click on the card, or **Ctrl+D**. Names continue the numbering
+  ("Claude cuenta 4" gives "Claude cuenta 5"), and each copy gets a different
+  colour so two clones of one app are not identical in the grid.
+- **Copy the session of the original**, so the new clone opens *already signed in
+  to the same account*. Single-instance locks and cache are left behind on purpose
+  (that is why copying a profile folder by hand usually breaks); the original has
+  to be closed, checked per profile, not per app.
+- Several copies at once, with the names shown before anything is created.
+- **Move an account between two existing clones**: clone menu, Duplicate,
+  *Copy another clone's session into this one*.
+- Real progress bar with cancel, because a browser profile is gigabytes.
+
 **Basics**
 - Create, edit, duplicate, archive and delete clones (with a Trash / restore).
 - Add "from installed apps" (including Microsoft Store apps).
+- **Paste an app to clone it (Ctrl+V)** — takes "Copy as path" *and* a plain
+  Ctrl+C on the icon, and resolves shortcuts to the real executable.
 - Create several clones at once; templates for repeated setups.
-- Grid / list / icon views; search, sort, tags, groups, favorites.
+- Grid / list / icon views; search over name, executable, tags, **notes and
+  group**; sort, filters, favorites.
 - Shortcuts on the desktop, Start menu and startup; "Clone with AppCloner" in the
   File Explorer right-click menu.
 
@@ -82,11 +98,14 @@ Professional UI with light / dark / system themes, soft shadows, and 6 languages
 - Launch profiles (open a group of clones with one click), scheduled openings.
 - Open on a specific monitor and remember window position/size.
 - Backup a clone (with its session) and restore it.
-- Stats: RAM, process count and total usage time per clone.
+- Stats: RAM, process count and total usage time per clone; the details sheet
+  also shows which clone this one was duplicated from and how many clones share
+  the same app.
 - System tray, native notifications, update notice.
 - Export/import the whole configuration.
 - 6 languages and accessibility (UI scale, high contrast, reduce motion).
-- Shortcuts: Ctrl+N new, Ctrl+F search, F5 refresh, Ctrl+Q close all,
+- Shortcuts: Ctrl+N new, **Ctrl+D duplicate**, **Ctrl+V paste an app**,
+  **Ctrl+A select all**, Ctrl+F search, F5 refresh, Ctrl+Q close all,
   Ctrl+, preferences, Del delete selection.
 
 See the [per-app compatibility table](docs/COMPATIBILITY.md).

@@ -81,10 +81,21 @@ def create_shortcut(clone: Clone, folder: Path | None = None) -> Path:
     target, args, workdir = _launcher_command(clone.id)
     ps = _build_ps(str(lnk), target, args, workdir, icon_location(clone),
                    clone.name, aumid_for(clone))
-    subprocess.run(
+    r = subprocess.run(
         [syscmd.powershell(), "-NoProfile", "-NonInteractive", "-Command", ps],
-        check=True, capture_output=True, timeout=45, creationflags=NO_WINDOW,
+        capture_output=True, timeout=45, creationflags=NO_WINDOW,
     )
+    # El .lnk se guarda ANTES de fijar el AppUserModelID, y ese ultimo paso puede
+    # fallar por si solo: hay builds de Windows donde el objeto del shell no expone
+    # SetProperty. Su `catch` vacio se traga la excepcion, pero deja `$?` en falso
+    # y `powershell -Command` termina en 1; con `check=True` eso reventaba la
+    # creacion del acceso directo entero aunque el archivo estuviese ya escrito
+    # (sintoma medido: el .lnk en el escritorio y `shortcut_path` a null).
+    # Se juzga por el resultado —el archivo— y no por el codigo de salida.
+    if not lnk.exists():
+        detalle = (r.stderr or b"").decode("utf-8", "replace").strip()
+        raise OSError(f"No se pudo crear el acceso directo {lnk.name}"
+                      + (f": {detalle}" if detalle else ""))
     icons.refresh_shell_icons()
     return lnk
 
@@ -124,6 +135,27 @@ def create_in_start_menu(clone: Clone) -> Path:
 
 def create_in_startup(clone: Clone) -> Path:
     return create_shortcut(clone, _startup_dir())
+
+
+def read_target(lnk: str | Path) -> str:
+    """Ejecutable al que apunta un .lnk, o "" si no se puede leer.
+
+    Sirve para aceptar un acceso directo donde se espera un .exe: la gente arrastra
+    o copia el icono del escritorio, no el binario enterrado en Program Files.
+    """
+    p = Path(lnk)
+    if p.suffix.lower() != ".lnk" or not p.exists():
+        return ""
+    ps = ("$ws = New-Object -ComObject WScript.Shell; "
+          f"$ws.CreateShortcut({_ps_quote(str(p))}).TargetPath")
+    try:
+        r = subprocess.run(
+            [syscmd.powershell(), "-NoProfile", "-NonInteractive", "-Command", ps],
+            capture_output=True, text=True, timeout=20, creationflags=NO_WINDOW)
+        out = (r.stdout or "").strip()
+        return out if out and Path(out).exists() else ""
+    except (subprocess.SubprocessError, OSError):
+        return ""
 
 
 def remove(path: str | Path | None) -> None:

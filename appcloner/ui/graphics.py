@@ -114,6 +114,16 @@ def glyph(name: str, size: int, color: str):
             for gy in (0.22, 0.56):
                 d.rounded_rectangle([s * gx, s * gy, s * (gx + 0.22), s * (gy + 0.22)],
                                     radius=s * 0.05, fill=col)
+    elif name == "copy":
+        # Dos hojas: la de atras en trazo, la de delante maciza. Entre las dos se
+        # borra un margen (el dibujo en RGBA reemplaza pixeles, no compone) para
+        # que no se fundan en una mancha al reducir a 13 px.
+        d.rounded_rectangle([s * 0.16, s * 0.12, s * 0.64, s * 0.68], radius=s * 0.10,
+                            outline=col, width=max(1, int(s * 0.08)))
+        d.rounded_rectangle([s * 0.30, s * 0.26, s * 0.88, s * 0.92], radius=s * 0.12,
+                            fill=(0, 0, 0, 0))
+        d.rounded_rectangle([s * 0.34, s * 0.30, s * 0.84, s * 0.88], radius=s * 0.10,
+                            fill=col)
     elif name == "folder":
         d.rounded_rectangle([s * 0.16, s * 0.30, s * 0.84, s * 0.74], radius=s * 0.08, fill=col)
         d.rounded_rectangle([s * 0.16, s * 0.24, s * 0.48, s * 0.40], radius=s * 0.06, fill=col)

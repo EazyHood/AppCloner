@@ -412,6 +412,19 @@ class HelpDialog(ModalBase):
             (tr("¿Que es un clon?"),
              tr("Una copia virtual de una app que abre con su propio inicio de sesion, "
                 "aislado. No duplica el programa; solo separa sus datos.")),
+            (tr("Ya tengo un clon. ¿Como hago otro igual?"),
+             tr("Con el boton de duplicar de la tarjeta, o con Ctrl+D. Puedes pedir "
+                "varias copias de golpe y, si quieres, COPIAR LA SESION del original: "
+                "el clon nuevo abre ya dentro de la misma cuenta, sin volver a entrar. "
+                "El original tiene que estar cerrado para copiarla.")),
+            (tr("¿Como paso una cuenta de un clon a otro?"),
+             tr("Clic derecho en el clon que quieres cambiar, Duplicar, y ahi «Copiar "
+                "aqui la sesion de otro clon». Reemplaza su sesion por la del clon "
+                "que elijas; los dos tienen que estar cerrados.")),
+            (tr("¿Hay atajos de teclado?"),
+             tr("Ctrl+N nuevo clon · Ctrl+D duplicar el seleccionado · Ctrl+V crear un "
+                "clon con la app que tengas copiada · Ctrl+A seleccionar todo · Ctrl+F "
+                "buscar · Ctrl+Q cerrar todos · F5 refrescar · Supr a la papelera.")),
             (tr("¿Por que algunas apps no se clonan bien?"),
              tr("Las que guardan la sesion en el Registro de Windows, las de la Microsoft "
                 "Store no-Electron, o las de instancia unica global (Steam, Epic). Para esas "

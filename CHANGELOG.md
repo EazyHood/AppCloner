@@ -1,5 +1,78 @@
 # Changelog
 
+## v4.1.0 — duplicating a clone, for real
+
+The whole release is about the thing people do most and that worked worst: you
+already have a clone set up, and you want another one.
+
+### "Duplicate" was broken in every released version
+`CloneStore.duplicate` excluded `name` from the field dictionary it splatted into
+`Clone(...)` and then assigned it afterwards — but `Clone` declares `name` with no
+default, so construction raised `TypeError: missing 1 required positional
+argument: 'name'` before anything was created. The menu entry existed, did nothing
+and reported nothing. Fixed, and now covered by tests.
+
+### Duplicating brings the account with it
+- **Copy the session.** The new clone can start with the original's session
+  already inside: it opens straight into the same account, with no sign-in. This
+  is what "duplicate" was supposed to mean, and doing it by hand (copying the
+  profile folder) fails for reasons that are not obvious:
+  - **Single-instance locks travel in a plain copy.** Chromium and Electron leave
+    a `lockfile` (and `Singleton*` where present) naming the machine and PID that
+    holds the profile; Firefox leaves `parent.lock`; every LevelDB store leaves a
+    `LOCK`. Copied as-is, the new app thinks that profile is already in use and
+    hands off to the live window or opens read-only. They are now skipped and the
+    app recreates them.
+  - **Junctions are not part of the session.** A clone's profile contains links
+    that re-attach the app's real install folder. `copytree` copies the *contents*
+    of a link, so duplicating a clone of an app installed under `%LOCALAPPDATA%`
+    would have dragged the whole program inside the new profile.
+  - **Cache is skipped by default** (opt-in checkbox), which is what makes the
+    copy seconds instead of minutes.
+  - Cookies survive: Chromium's cookie encryption key is protected with the
+    *user's* DPAPI, not the folder's, so a copy between two profiles of the same
+    Windows user decrypts fine.
+- **The source must be closed**, and that is now checked per *profile*, not per
+  app: having your normal Chrome open no longer blocks duplicating a Chrome clone
+  that is closed. The check probes the profile's own lock file.
+- **Real progress bar with cancel** — a browser profile is gigabytes, and an
+  indeterminate spinner there tells you nothing.
+- **Copy a session between two clones that already exist**
+  (clone menu, Duplicate, *Copy another clone's session into this one*), for when
+  one clone has the right setup and another has the right account.
+
+### Duplicating is where you can see it
+- A duplicate button on every card, and **Ctrl+D**.
+- **Names continue the numbering**: "Claude cuenta 4" becomes "Claude cuenta 5",
+  "WhatsApp" becomes "WhatsApp 2". No more "X (copia) (copia)"; existing names are
+  avoided, and stacked copy suffixes are stripped.
+- **Several copies at once**, with the names shown before anything is created.
+- **A different colour automatically** — the least-used accent of the palette, so
+  two clones of the same app are not identical in the grid.
+- Duplicate from the details sheet, and duplicate a whole multi-selection.
+
+### Also fixed
+- **Desktop shortcuts were reported as failures when they had been created.** The
+  `.lnk` is saved *before* the AppUserModelID is set, and on some Windows builds
+  that last step fails on its own (the shell object has no `SetProperty`). Its
+  empty `catch` swallowed the exception but left `$?` false, so `powershell
+  -Command` exited 1 and `check=True` treated the whole thing as a failure:
+  the shortcut sat on the desktop while `shortcut_path` was stored as `null`.
+  The result is now judged by the artefact — the file — not by the exit code.
+
+### Other additions
+- **Paste an app to clone it (Ctrl+V)**, or the sidebar button. It takes both
+  "Copy as path" (text) and a plain Ctrl+C on the icon (`CF_HDROP`, which Tk
+  cannot read at all and made the clipboard look empty), and resolves `.lnk`
+  shortcuts to the executable they point at.
+- **Ctrl+A** selects everything currently shown.
+- **Search covers notes and group**, not just name, executable and tags: with
+  twenty clones of one app the notes are what you actually remember.
+- The details sheet says **which clone this one was duplicated from**, whether its
+  session was copied, and **how many other clones share the same app**.
+- Help gained the three questions this release exists to answer, plus the full
+  shortcut list.
+
 ## v4.0.0 — the launch engine, rebuilt
 
 This release is about the three things people actually complained about: clones

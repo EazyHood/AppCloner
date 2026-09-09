@@ -532,6 +532,20 @@ class DetailsDialog(ModalBase):
             rowinfo(tr("Etiquetas"), ", ".join(clone.tags))
         if clone.notes:
             rowinfo(tr("Notas"), clone.notes)
+        # De donde salio y con quien comparte app: con diez clones de la misma
+        # aplicacion, saber cual duplico a cual es lo que evita borrar el bueno.
+        if getattr(clone, "copied_from", ""):
+            origin = app.manager.store.get(clone.copied_from)
+            rowinfo(tr("Duplicado de"),
+                    origin.name if origin else tr("un clon que ya no existe"))
+        if getattr(clone, "session_copied", False):
+            rowinfo(tr("Sesion"), tr("copiada del clon original"))
+        same = [c for c in app.manager.clones
+                if c.id != clone.id and c.target.lower() == clone.target.lower()]
+        if same:
+            rowinfo(tr("Otros clones de esta app"),
+                    f"{len(same)} — " + ", ".join(c.name for c in same[:4])
+                    + ("…" if len(same) > 4 else ""))
 
         self.verify_lbl = ctk.CTkLabel(body, text="", font=theme.font(11), text_color=theme.MUTED,
                                        wraplength=440, justify="left", anchor="w")
@@ -540,6 +554,8 @@ class DetailsDialog(ModalBase):
         actions = ctk.CTkFrame(self, fg_color="transparent"); actions.pack(fill="x", padx=24, pady=14)
         _ghost(actions, tr("Cerrar"), self._close, width=90).pack(side="right")
         _primary(actions, tr("Abrir"), lambda: (self._close(), app.launch_clone(clone)), width=90).pack(side="right", padx=(0, 8))
+        _ghost(actions, tr("Duplicar"), lambda: (self._close(), app.duplicate_clone(clone)),
+               width=100).pack(side="right", padx=(0, 8))
         ctk.CTkButton(actions, text=tr("Verificar aislamiento"), height=40, fg_color=theme.INPUT,
                       hover_color=theme.CARD_HOVER, text_color=theme.TEXT, border_width=1,
                       border_color=theme.STROKE, command=self._verify).pack(side="left")

@@ -6,5 +6,5 @@ especificos de la app, de modo que cada clon mantiene su propio inicio de
 sesion sin interferir con los demas.
 """
 
-__version__ = "4.0.0"
+__version__ = "4.1.0"
 __app_name__ = "AppCloner"

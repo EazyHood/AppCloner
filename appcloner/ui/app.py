@@ -15,7 +15,7 @@ import customtkinter as ctk
 from PIL import Image
 
 from .. import __version__
-from ..core import i18n, icons, paths, schedule, security, updates, winextra
+from ..core import clipboard, i18n, icons, paths, schedule, security, updates, winextra
 from ..core.i18n import tr
 from ..core.launcher import LaunchError
 from ..core.manager import Manager
@@ -43,6 +43,7 @@ from .dialogs2 import (
     TrashDialog,
     WizardDialog,
 )
+from .duplicate import CopySessionDialog, DuplicateDialog, LazyProgress
 from .tray import Tray
 
 GRID_W = 340
@@ -126,6 +127,14 @@ class CloneCard(ctk.CTkFrame):
         ctk.CTkButton(bottom, text="", width=36, height=34, fg_color=theme.INPUT, hover_color=theme.CARD_HOVER,
                       image=graphics.ctk_glyph("dots", 16, theme.MUTED), corner_radius=9,
                       command=self._menu).pack(side="right")
+        # Duplicar a la vista: era la accion que mas se pide (otra cuenta de la
+        # misma app) y vivia escondida en el menu contextual.
+        dup_btn = ctk.CTkButton(bottom, text="", width=36, height=34, fg_color=theme.INPUT,
+                                hover_color=theme.CARD_HOVER, corner_radius=9,
+                                image=graphics.ctk_glyph("copy", 15, theme.MUTED),
+                                command=self._duplicate)
+        dup_btn.pack(side="right", padx=(0, 6))
+        Tooltip(dup_btn, tr("Duplicar este clon (Ctrl+D)"))
 
     def _build_list(self):
         content = ctk.CTkFrame(self, fg_color="transparent")
@@ -140,6 +149,12 @@ class CloneCard(ctk.CTkFrame):
         ctk.CTkButton(content, text="", width=36, height=34, fg_color=theme.INPUT, hover_color=theme.CARD_HOVER,
                       image=graphics.ctk_glyph("dots", 16, theme.MUTED), corner_radius=9,
                       command=self._menu).pack(side="right", padx=(8, 0))
+        dup_btn = ctk.CTkButton(content, text="", width=36, height=34, fg_color=theme.INPUT,
+                                hover_color=theme.CARD_HOVER, corner_radius=9,
+                                image=graphics.ctk_glyph("copy", 15, theme.MUTED),
+                                command=self._duplicate)
+        dup_btn.pack(side="right", padx=(6, 0))
+        Tooltip(dup_btn, tr("Duplicar este clon (Ctrl+D)"))
         self.open_btn = ctk.CTkButton(content, text=" " + tr("Abrir"), width=96, height=34, font=theme.font(13, "bold"),
                                       fg_color=theme.ACCENT, hover_color=theme.ACCENT_HOVER, corner_radius=9,
                                       image=graphics.ctk_glyph("play", 13, theme.ON_ACCENT), compound="left",
@@ -229,6 +244,9 @@ class CloneCard(ctk.CTkFrame):
     def _stop(self):
         self.app.terminate_clone(self.clone)
 
+    def _duplicate(self):
+        self.app.duplicate_clone(self.clone)
+
     def _toggle_fav(self):
         self.app.toggle_favorite(self.clone)
 
@@ -316,6 +334,9 @@ class App(ctk.CTk):
 
     def _bind_keys(self):
         self.bind("<Control-n>", lambda _e: self._key_action(self.new_clone))
+        self.bind("<Control-d>", lambda _e: self._key_action(self._duplicate_selected))
+        self.bind("<Control-v>", lambda _e: self._key_action(self.paste_app))
+        self.bind("<Control-a>", lambda _e: self._key_action(self.select_all))
         self.bind("<Control-f>", lambda _e: self.search.focus_set())
         self.bind("<F5>", lambda _e: self.refresh())
         self.bind("<Control-q>", lambda _e: self._key_action(self.close_all))
@@ -369,6 +390,7 @@ class App(ctk.CTk):
 
         self._side_btn(bar, "＋  " + tr("Nuevo clon"), self.new_clone, primary=True)
         self._side_btn(bar, tr("Desde apps instaladas"), self.add_from_installed)
+        self._side_btn(bar, tr("Pegar app del portapapeles"), self.paste_app)
         self._side_btn(bar, tr("Crear varios clones"), self.bulk_create)
 
         ctk.CTkLabel(bar, text=tr("FILTRAR POR ETIQUETA"), font=theme.font(10, "bold"),
@@ -486,6 +508,7 @@ class App(ctk.CTk):
         self.bulk_lbl = ctk.CTkLabel(self.bulk, text="", font=theme.font(12, "bold"), text_color=theme.ACCENT)
         self.bulk_lbl.pack(side="left", padx=14, pady=8)
         for label, cmd in [(tr("Abrir"), self._bulk_open), (tr("Cerrar"), self._bulk_close),
+                           (tr("Duplicar"), self._duplicate_selected),
                            (tr("Grupo…"), self._bulk_group), (tr("Archivar"), self._bulk_archive),
                            (tr("Eliminar"), self._delete_selected)]:
             ctk.CTkButton(self.bulk, text=label, height=30, font=theme.font(11), fg_color=theme.CARD,
@@ -569,8 +592,12 @@ class App(ctk.CTk):
         q = self.search.get().strip().lower() if hasattr(self, "search") else ""
         out = []
         for c in self._ordered():
-            if q and q not in c.name.lower() and q not in c.target_name.lower() \
-                    and not any(q in t.lower() for t in c.tags):
+            # Buscar tambien en notas y grupo: con veinte clones de la misma app,
+            # el nombre del .exe no distingue nada y la nota («cuenta del banco»)
+            # es justo lo que la persona recuerda.
+            if q and not any(q in h for h in (
+                    c.name.lower(), c.target_name.lower(), (c.notes or "").lower(),
+                    (c.group or "").lower(), *(t.lower() for t in c.tags))):
                 continue
             if self.tag_filter != "Todas" and self.tag_filter not in c.tags:
                 continue
@@ -769,6 +796,13 @@ class App(ctk.CTk):
             c._apply_selection()
         self._update_bulk_bar()
 
+    def select_all(self):
+        """Ctrl+A: selecciona los clones que se estan viendo (no los filtrados)."""
+        self.selected = {c.id for c in self._filtered()}
+        for c in self.cards:
+            c._apply_selection()
+        self._update_bulk_bar()
+
     def _update_bulk_bar(self):
         if self.selected:
             self.bulk_lbl.configure(text=tr("{n} seleccionados").format(n=len(self.selected)))
@@ -915,10 +949,176 @@ class App(ctk.CTk):
             self._img_cache.clear(); self.refresh()
 
     def duplicate_clone(self, clone):
-        dup = self.manager.duplicate(clone)
-        if dup and (dup.desktop_shortcut or dup.start_menu or dup.startup):
-            self._safe_sync(self.manager.sync_all_shortcuts, dup)
+        """Duplicar con opciones: cuantas copias y si se copia la sesion."""
+        dlg = DuplicateDialog(self, self, clone)
+        self.wait_window(dlg)
+        if dlg.result:
+            self._run_duplicate(clone, dlg.result)
+
+    def quick_duplicate(self, clone):
+        """Una copia, sin preguntar nada. Para cuando ya sabes lo que quieres."""
+        made = self.manager.duplicate(clone, shortcuts_too=clone.desktop_shortcut)
+        self._img_cache.clear()
         self.refresh()
+        if made:
+            self._toast(tr("Creado «{name}»").format(name=made[0].name), theme.GREEN)
+
+    def _run_duplicate(self, clone, r):
+        """Ejecuta el duplicado en segundo plano con barra de progreso.
+
+        La copia de la sesion puede ser de varios GB: si corriera en el hilo de la
+        interfaz, la ventana se quedaria congelada sin decir nada durante minutos.
+        """
+        n_clones = len(r["names"])
+        title = (tr("Duplicando «{name}»…").format(name=clone.name) if n_clones == 1
+                 else tr("Creando {n} clones…").format(n=n_clones))
+        prog = LazyProgress(self, title)
+        state: dict = {}
+
+        def on_progress(idx, total_clones, done, total_files):
+            frac = (idx + (done / total_files if total_files else 0.0)) / max(1, total_clones)
+            if total_files:
+                text = tr("Copiando la sesion: {done} de {total} archivos").format(
+                    done=done, total=total_files)
+            else:
+                text = tr("Clon {done} de {total}").format(done=idx, total=total_clones)
+            try:
+                self.after(0, lambda: prog.update_progress(frac, text))
+            except Exception:
+                pass
+
+        def worker():
+            try:
+                state["made"] = self.manager.duplicate(
+                    clone, names=r["names"], copy_session=r["copy_session"],
+                    include_cache=r["include_cache"], accent=r["accent"],
+                    shortcuts_too=r["desktop_shortcut"],
+                    on_progress=on_progress, cancel=prog.cancel_event)
+            except Exception as exc:      # noqa: BLE001
+                state["error"] = exc
+            try:
+                self.after(0, finish)
+            except Exception:
+                pass
+
+        def finish():
+            prog.close()
+            self._img_cache.clear()
+            self.refresh()
+            if "error" in state:
+                alert(self, tr("No se pudo duplicar"), str(state["error"]))
+                return
+            made = state.get("made") or []
+            if not made:
+                self._toast(tr("Duplicado cancelado"), theme.AMBER)
+                return
+            if len(made) == 1:
+                msg = tr("Creado «{name}»").format(name=made[0].name)
+            else:
+                msg = tr("{n} clones creados").format(n=len(made))
+            if r["copy_session"]:
+                msg += "  ·  " + tr("con la sesion copiada")
+            self._toast(msg, theme.GREEN)
+            if r.get("open_after"):
+                self.after(300, lambda: self.launch_clone(made[0]))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def copy_session_to(self, clone):
+        """Reemplaza la sesion de `clone` por la de otro clon que el usuario elija."""
+        dlg = CopySessionDialog(self, self, clone)
+        self.wait_window(dlg)
+        if not dlg.result:
+            return
+        src = dlg.result["source"]
+        if not ask(self, tr("Copiar sesion"),
+                   tr("Se borrara la sesion actual de «{dst}» y se pondra una copia "
+                      "de la de «{src}». Esto no se puede deshacer.").format(
+                          dst=clone.name, src=src.name),
+                   ok_text=tr("Copiar sesion"), danger=True):
+            return
+        prog = LazyProgress(self, tr("Copiando la sesion de «{name}»…").format(name=src.name))
+        state: dict = {}
+
+        def on_progress(done, total, _name):
+            frac = done / total if total else 1.0
+            try:
+                self.after(0, lambda: prog.update_progress(
+                    frac, tr("Copiando la sesion: {done} de {total} archivos").format(
+                        done=done, total=total)))
+            except Exception:
+                pass
+
+        def worker():
+            try:
+                state["rep"] = self.manager.copy_session_into(
+                    src, clone, include_cache=dlg.result["include_cache"],
+                    on_progress=on_progress, cancel=prog.cancel_event)
+            except Exception as exc:      # noqa: BLE001
+                state["error"] = exc
+            try:
+                self.after(0, finish)
+            except Exception:
+                pass
+
+        def finish():
+            prog.close()
+            self.refresh()
+            if "error" in state:
+                alert(self, tr("No se pudo copiar la sesion"), str(state["error"]))
+                return
+            rep = state.get("rep")
+            if rep and rep.cancelled:
+                self._toast(tr("Copia cancelada: la sesion quedo a medias"), theme.AMBER)
+            elif rep:
+                self._toast(tr("Sesion copiada: {n} archivos").format(n=rep.files), theme.GREEN)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _duplicate_selected(self):
+        cl = self._selected_clones()
+        if not cl:
+            self._toast(tr("Selecciona un clon con Ctrl+clic"))
+            return
+        if len(cl) == 1:
+            self.clear_selection()
+            self.duplicate_clone(cl[0])
+            return
+        if not ask(self, tr("Duplicar"),
+                   tr("¿Crear una copia de cada uno de los {n} clones seleccionados? "
+                      "Empezaran con la sesion vacia.").format(n=len(cl)),
+                   ok_text=tr("Duplicar")):
+            return
+        made = []
+        for c in cl:
+            made += self.manager.duplicate(c, shortcuts_too=c.desktop_shortcut)
+        self.clear_selection()
+        self._img_cache.clear()
+        self.refresh()
+        self._toast(tr("{n} clones creados").format(n=len(made)), theme.GREEN)
+
+    def paste_app(self):
+        """Ctrl+V: crea un clon con la app que haya en el portapapeles.
+
+        Acepta tanto «Copiar como ruta» (texto) como «Copiar» a secas (lista de
+        archivos), y resuelve los accesos directos a su ejecutable.
+        """
+        text = ""
+        try:
+            text = self.clipboard_get()
+        except Exception:
+            text = ""                     # el portapapeles no tiene texto: CF_HDROP
+
+        def work():
+            return clipboard.app_in_clipboard(text)
+
+        def done(exe):
+            if not exe:
+                self._toast(tr("En el portapapeles no hay ninguna app (.exe o acceso "
+                               "directo)"), theme.AMBER)
+                return
+            self.new_clone(preset={"name": clipboard.suggested_name(exe), "target": exe})
+        self._run_busy(tr("Leyendo el portapapeles…"), work, done)
 
     def relocate_app(self, clone):
         path = filedialog.askopenfilename(parent=self, title=tr("Elige el nuevo .exe de la app"),
@@ -1130,7 +1330,18 @@ class App(ctk.CTk):
             m.add_command(label="  " + tr("Detener"), command=lambda: self.terminate_clone(c))
         m.add_command(label="  " + tr("Detalles"), command=lambda: self.show_details(c))
         m.add_command(label="  " + tr("Editar"), command=lambda: self.edit_clone(c))
-        m.add_command(label="  " + tr("Duplicar"), command=lambda: self.duplicate_clone(c))
+        # Duplicar arriba y en tres formas: la que pregunta, la que no pregunta y
+        # la que trae la cuenta de otro clon. Es la operacion central de la app.
+        dm = tk.Menu(m, tearoff=0, bg=theme.CARD, fg=theme.TEXT, activebackground=theme.ACCENT,
+                     activeforeground=theme.ON_ACCENT, font=(theme.FONT, 10))
+        dm.add_command(label="  " + tr("Duplicar con opciones…  (Ctrl+D)"),
+                       command=lambda: self.duplicate_clone(c))
+        dm.add_command(label="  " + tr("Duplicar ya (sesion nueva)"),
+                       command=lambda: self.quick_duplicate(c))
+        dm.add_separator()
+        dm.add_command(label="  " + tr("Copiar aqui la sesion de otro clon…"),
+                       command=lambda: self.copy_session_to(c))
+        m.add_cascade(label="  " + tr("Duplicar"), menu=dm)
         m.add_command(label="  " + tr("Guardar como plantilla"), command=lambda: self.save_as_template(c))
         m.add_command(label="  " + tr("Revisar y reparar"), command=lambda: self.repair_clone(c))
         m.add_command(label="  " + tr("Reubicar app (.exe)"), command=lambda: self.relocate_app(c))

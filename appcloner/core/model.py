@@ -70,6 +70,9 @@ class Clone:
     # sin avisar. `Clone.new` lo pone en True para los clones nuevos, y los antiguos
     # lo pueden activar desde su ficha cuando quieran.
     isolate_webview2: bool = False
+    # --- v4.1 ---
+    copied_from: str = ""             # id del clon del que se duplico (trazabilidad)
+    session_copied: bool = False      # el duplicado arranco con la sesion del original
 
     @staticmethod
     def new(name: str, target: str, args: str = "", accent: str | None = None,
@@ -254,17 +257,42 @@ class CloneStore:
     _RUNTIME_FIELDS = ("id", "shortcut_path", "start_menu_path", "startup_path",
                        "last_pid", "usage_count", "position", "last_opened",
                        "total_seconds", "last_size_mb", "launched_at",
-                       "window_bounds", "encrypted")
+                       "window_bounds", "encrypted", "copied_from",
+                       "session_copied", "created_at")
 
-    def duplicate(self, clone_id: str) -> Clone | None:
+    def names(self) -> list[str]:
+        return [c.name for c in self.clones]
+
+    def duplicate(self, clone_id: str, name: str | None = None,
+                  accent: str | None = None) -> Clone | None:
+        """Crea un clon nuevo con la misma configuracion que `clone_id`.
+
+        Sin `name`, el nombre lo elige `duplicate.suggest_name`: continua la
+        numeracion del original («Cuenta 4» -> «Cuenta 5») en vez de encadenar
+        «(copia)», que era ilegible en cuanto duplicabas dos veces. Sin `accent`,
+        toma el color menos usado para que dos clones de la misma app no salgan
+        identicos en la cuadricula.
+
+        Solo copia la FICHA. La sesion la copia `Manager.duplicate`, que es quien
+        puede comprobar antes que el clon de origen esta cerrado.
+
+        Ojo con el `name`: `Clone` lo declara sin valor por defecto, asi que
+        excluirlo del `**data` y ponerlo despues —como se hacia— rompia la
+        construccion con `TypeError: missing 1 required positional argument`. El
+        duplicado no fallaba a medias: no llegaba a crear nada.
+        """
+        from . import duplicate as dup
+
         src = self.get(clone_id)
         if not src:
             return None
         data = {k: v for k, v in asdict(src).items()
                 if k not in self._RUNTIME_FIELDS and k != "name"}
-        copy = Clone(id=uuid.uuid4().hex[:12], **data)
-        copy.name = f"{src.name} (copia)"
+        new_name = (name or "").strip() or dup.suggest_name(src.name, self.names())
+        copy = Clone(id=uuid.uuid4().hex[:12], name=new_name, **data)
+        copy.accent = accent or dup.next_accent(ACCENTS, [c.accent for c in self.clones])
         copy.created_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        copy.copied_from = src.id
         return self.add(copy)
 
     def wipe_profile(self, clone_id: str) -> None:
