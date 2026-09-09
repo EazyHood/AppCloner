@@ -106,6 +106,16 @@ def _update(apply_now: bool) -> int:
     proceso termine (no antes; ver `core/selfupdate`).
     """
     from .core import selfupdate, updates
+    # Si ya hay una version descargada y verificada esperando, `--now` la instala
+    # sin volver a preguntarle a GitHub: puede no haber red, y lo que esta en
+    # disco ya paso su comprobacion de hash.
+    listo = selfupdate.pending()
+    if listo and apply_now:
+        if not selfupdate.launch_helper(relaunch=False):
+            _err("No se pudo lanzar el instalador de la actualizacion.")
+            return 4
+        _err(f"Instalando la version {listo['version']}…")
+        return 0
     info = updates.check_latest()
     if not info:
         _err("No se pudo comprobar si hay una version nueva.")

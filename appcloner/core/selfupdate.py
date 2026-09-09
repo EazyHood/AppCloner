@@ -48,7 +48,19 @@ from pathlib import Path
 from . import paths, syscmd, updates
 
 NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
-_DETACHED = 0x00000008 | 0x00000200      # DETACHED_PROCESS | NEW_PROCESS_GROUP
+
+# NO se usa DETACHED_PROCESS aqui, y no es un descuido. Medido el 2026-09-09 con
+# el mismo script y el mismo PowerShell, cambiando solo las banderas:
+#
+#     solo CREATE_NO_WINDOW   -> el testigo se escribe, salida 0
+#     solo DETACHED_PROCESS   -> el testigo NO se escribe, salida 0
+#
+# Con DETACHED_PROCESS, `powershell.exe` se queda sin consola y **termina en 0 sin
+# ejecutar el script**: un exito falso, del que solo te enteras porque el archivo
+# que deberia haber escrito no esta. Lo cazo la prueba de extremo a extremo con el
+# .exe real, no la revision del codigo. `CREATE_NO_WINDOW` da una consola que no
+# se muestra, que es lo que hace falta, y el hijo sobrevive igual a la muerte del
+# padre (en Windows los procesos hijo son independientes por defecto).
 
 SOURCE = "source"
 PORTABLE = "portable"
@@ -219,6 +231,10 @@ for ($i = 0; $i -lt 30; $i++) {{
   try {{
     Move-Item -LiteralPath $new -Destination $old -Force -ErrorAction Stop
     $ok = $true
+    # Se limpia el error del intento anterior: el primer intento falla casi
+    # siempre porque Windows aun no ha soltado el .exe que acaba de salir, y
+    # dejarlo escrito haria que un exito llevase un mensaje de fallo dentro.
+    $err = ''
     break
   }} catch {{
     $err = $_.Exception.Message
@@ -266,8 +282,7 @@ def launch_helper(relaunch: bool = True) -> bool:
             [syscmd.powershell(), "-NoProfile", "-NonInteractive",
              "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden",
              "-File", str(script)],
-            creationflags=NO_WINDOW | _DETACHED, close_fds=True,
-            cwd=str(d))
+            creationflags=NO_WINDOW, close_fds=True, cwd=str(d))
     except OSError:
         return False
     # La marca se quita ya: el ayudante tiene la ruta y, si algo sale mal, el

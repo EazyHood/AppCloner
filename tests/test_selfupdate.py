@@ -218,6 +218,48 @@ def test_helper_replaces_the_exe_after_the_process_dies(tmp_path):
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="el ayudante es de Windows")
+def test_the_flags_used_to_spawn_the_helper_actually_run_it(tmp_path):
+    """Las banderas importan mas de lo que parece, y el fallo es silencioso.
+
+    Con `DETACHED_PROCESS`, `powershell.exe` se queda sin consola y **termina en 0
+    sin ejecutar el script**. Salida 0 y nada hecho: no hay forma de notarlo salvo
+    mirando si el trabajo se hizo. Aqui van las dos mitades — la buena, que tiene
+    que escribir el testigo, y el control negativo, que documenta por que no se
+    usa DETACHED. Si Windows cambiara y DETACHED empezara a funcionar, esta prueba
+    lo dira en vez de dejar la explicacion del modulo envejecer sola.
+    """
+    from appcloner.core import syscmd
+
+    def corre(flags, nombre):
+        d = tmp_path / nombre
+        d.mkdir()
+        testigo = d / "testigo.txt"
+        script = d / "s.ps1"
+        script.write_text(
+            "Start-Sleep -Milliseconds 200\n"
+            f"Set-Content -LiteralPath '{testigo}' -Value 'vivo' -Encoding UTF8\n",
+            encoding="utf-8-sig")
+        p = subprocess.Popen(
+            [syscmd.powershell(), "-NoProfile", "-NonInteractive",
+             "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden",
+             "-File", str(script)],
+            creationflags=flags, close_fds=True, cwd=str(d))
+        p.wait(timeout=90)
+        for _ in range(30):
+            if testigo.exists():
+                break
+            time.sleep(0.2)
+        return testigo.exists()
+
+    assert corre(selfupdate.NO_WINDOW, "buena"), \
+        "las banderas que usa selfupdate no llegan a ejecutar el script"
+    DETACHED_PROCESS = 0x00000008
+    assert not corre(DETACHED_PROCESS, "control"), \
+        ("DETACHED_PROCESS ya no rompe PowerShell: revisar el comentario de "
+         "selfupdate.py, que lo da por medido")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="el ayudante es de Windows")
 def test_helper_leaves_the_old_exe_intact_if_it_cannot_replace_it(tmp_path):
     """Si el nuevo no esta, no se destruye el viejo y el resultado dice que fallo."""
     from appcloner.core import syscmd
