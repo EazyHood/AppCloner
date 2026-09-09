@@ -37,6 +37,21 @@ def test_version_compare_ignores_suffixes():
     assert updates.is_newer("v4.2.0+win", "4.1.0")
 
 
+def test_current_version_is_read_when_called_not_when_imported(monkeypatch):
+    """El argumento por defecto congelaba la version en el import.
+
+    Con `current: str = __version__` el valor quedaba fijado al importar el
+    modulo, asi que una prueba que fingiera otra version seguia comparando contra
+    la real y pasaba diciendo lo contrario de lo que creia medir. Paso de verdad
+    verificando la release v4.2.0.
+    """
+    monkeypatch.setattr(updates, "__version__", "9.0.0")
+    assert not updates.is_newer("8.9.9")
+    assert updates.is_newer("9.0.1")
+    monkeypatch.setattr(updates, "__version__", "1.0.0")
+    assert updates.is_newer("8.9.9")
+
+
 def test_version_compare_survives_garbage():
     assert updates._parse("") == (0, 0, 0)
     assert updates._parse("v4.x.2") == (4, 0, 2)

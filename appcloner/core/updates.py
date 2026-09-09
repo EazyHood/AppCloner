@@ -53,8 +53,16 @@ def _parse(v: str) -> tuple[int, int, int]:
     return parts[0], parts[1], parts[2]
 
 
-def is_newer(candidate: str, current: str = __version__) -> bool:
-    return _parse(candidate) > _parse(current)
+def is_newer(candidate: str, current: str | None = None) -> bool:
+    """True si `candidate` es una version posterior a la instalada.
+
+    `current` se lee al LLAMAR, no al importar. Con `current: str = __version__`
+    el valor quedaba congelado en el argumento por defecto en el momento del
+    import, de modo que cambiarlo despues no surtia efecto. En la app real da
+    igual —la version no cambia en marcha— pero convierte cualquier prueba que
+    finja otra version en una prueba que miente, y eso ya paso una vez.
+    """
+    return _parse(candidate) > _parse(current if current is not None else __version__)
 
 
 def check_latest(timeout: int = 10) -> dict | None:

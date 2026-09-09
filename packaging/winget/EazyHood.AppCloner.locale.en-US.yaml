@@ -3,7 +3,7 @@
 # gratis pero PROHIBE venderlo, asi que declarar una licencia OSI (que si permite
 # vender) seria falso. Se declara 'Proprietary' y se enlaza el texto real.
 PackageIdentifier: EazyHood.AppCloner
-PackageVersion: 4.0.0
+PackageVersion: 4.2.0
 PackageLocale: en-US
 Publisher: EazyHood
 PublisherUrl: https://github.com/EazyHood
@@ -36,6 +36,6 @@ Tags:
   - multi-instance
   - portable
   - sessions
-ReleaseNotesUrl: https://github.com/EazyHood/AppCloner/releases/tag/v4.0.0
+ReleaseNotesUrl: https://github.com/EazyHood/AppCloner/releases/tag/v4.2.0
 ManifestType: defaultLocale
 ManifestVersion: 1.9.0
