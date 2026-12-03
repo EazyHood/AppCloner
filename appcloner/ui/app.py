@@ -16,16 +16,20 @@ from PIL import Image
 
 from .. import __version__
 from ..core import (
+    autobackup,
     clipboard,
+    hotkeys,
     i18n,
     icons,
     paths,
+    plus_config,
     schedule,
     security,
     selfupdate,
     updates,
     winextra,
 )
+from ..core import license as lic
 from ..core.i18n import tr
 from ..core.launcher import LaunchError
 from ..core.manager import Manager
@@ -54,6 +58,7 @@ from .dialogs2 import (
     WizardDialog,
 )
 from .duplicate import CopySessionDialog, DuplicateDialog, LazyProgress
+from .plus import AutoBackupDialog, HotkeysDialog, LayoutDialog, PlusDialog, days_text
 from .tray import Tray
 
 GRID_W = 340
@@ -288,6 +293,10 @@ class App(ctk.CTk):
         self.tag_filter = "Todas"
         self.show_archived = False
         self.tray = Tray(self)
+        # Atajos globales (AppCloner Plus). El servicio avisa desde SU hilo; lo que
+        # toque la interfaz se pasa al de Tk en `_hotkey_from_thread`.
+        self.hotkeys = hotkeys.HotkeyService(self._hotkey_from_thread)
+        self.hotkeys_failed: list[str] = []
 
         self.title(tr("AppCloner  ·  clonador de apps con sesiones independientes"))
         self.geometry("1160x740")
@@ -323,6 +332,7 @@ class App(ctk.CTk):
         # Calcular tamanos en disco en segundo plano: os.walk sobre perfiles de
         # varios GB no debe correr en el hilo de UI (congelaria la ventana).
         threading.Thread(target=self._refresh_sizes_bg, daemon=True).start()
+        self._plus_startup()
         if self.settings.get("minimize_to_tray") and self.tray.available():
             self.tray.start()
         if selfupdate.pending():
@@ -430,6 +440,17 @@ class App(ctk.CTk):
                           hover_color=theme.CARD_HOVER, text_color=theme.TEXT, font=theme.font(12),
                           command=cmd).pack(fill="x", padx=14, pady=1)
 
+        # Las tres funciones de AppCloner Plus, a la vista y con su nombre. Sin
+        # Plus, el clic explica que es y deja probarlo; no hay nada escondido.
+        ctk.CTkLabel(bar, text="PLUS", font=theme.font(10, "bold"),
+                     text_color=theme.FAINT).pack(anchor="w", padx=18, pady=(12, 3))
+        for label, cmd in [(tr("Copias automaticas"), self.open_autobackup),
+                           (tr("Atajos globales"), self.open_hotkeys),
+                           (tr("Organizar ventanas"), self.open_layout)]:
+            ctk.CTkButton(bar, text=label, height=32, anchor="w", fg_color="transparent",
+                          hover_color=theme.CARD_HOVER, text_color=theme.TEXT, font=theme.font(12),
+                          command=cmd).pack(fill="x", padx=14, pady=1)
+
         foot = ctk.CTkFrame(bar, fg_color="transparent"); foot.pack(fill="x", padx=16, pady=(14, 12))
         self.stats_lbl = ctk.CTkLabel(foot, text="", font=theme.font(11), text_color=theme.MUTED,
                                       anchor="w", justify="left")
@@ -453,10 +474,14 @@ class App(ctk.CTk):
         ctk.CTkButton(rowb, text=tr("Mas") + " ▾", width=64, height=32, font=theme.font(11), fg_color=theme.INPUT,
                       hover_color=theme.CARD_HOVER, text_color=theme.MUTED, border_width=1, border_color=theme.STROKE,
                       command=self._more_menu).pack(side="left", padx=(6, 0))
-        ctk.CTkButton(foot, text=" " + tr("Support the project"), height=34, font=theme.font(12, "bold"),
-                      image=graphics.ctk_glyph("heart", 13, "#ffffff"), compound="left", corner_radius=9,
-                      fg_color=theme.ACCENT, hover_color=theme.ACCENT_HOVER, text_color="#ffffff",
-                      command=self.open_donate).pack(fill="x", pady=(10, 0))
+        # Apoyar el proyecto: abre AppCloner Plus, que dentro conserva el enlace
+        # de Ko-fi para quien solo quiera dar las gracias.
+        self.plus_btn = ctk.CTkButton(
+            foot, text=" " + self._plus_label(), height=34, font=theme.font(12, "bold"),
+            image=graphics.ctk_glyph("heart", 13, "#ffffff"), compound="left", corner_radius=9,
+            fg_color=theme.ACCENT, hover_color=theme.ACCENT_HOVER, text_color="#ffffff",
+            command=self.open_plus)
+        self.plus_btn.pack(fill="x", pady=(10, 0))
         ctk.CTkLabel(foot, text=f"v{__version__}", font=theme.font(10), text_color=theme.FAINT).pack(anchor="w", pady=(8, 0))
 
     def _side_btn(self, parent, text, cmd, primary=False):
@@ -915,6 +940,7 @@ class App(ctk.CTk):
         m.add_command(label="  " + tr("Buscar actualizaciones"), command=self._check_updates_now)
         m.add_separator()
         m.add_command(label="  " + tr("Cerrar todos los clones"), command=self.close_all)
+        m.add_command(label="  AppCloner Plus", command=self.open_plus)
         m.add_command(label="  " + tr("Acerca de AppCloner"), command=lambda: AboutDialog(self, __version__))
         try:
             m.tk_popup(self.winfo_pointerx(), self.winfo_pointery())
@@ -1339,6 +1365,8 @@ class App(ctk.CTk):
         n = self.manager.launch_profile(profile)
         self._toast(tr("Abriendo {n} clones…").format(n=n), theme.GREEN)
         self.after(600, self.refresh)
+        if n and self.settings.get("layout_profiles") and self.plus_active():
+            self._tile_when_ready(list(profile.clone_ids), expect=n)
 
     # -------------------------------------------------------------- menu tarjeta
     def card_menu(self, clone, event, card):
@@ -1406,6 +1434,8 @@ class App(ctk.CTk):
                 mm.add_command(label="  " + tr("Monitor {n}").format(n=mon["index"] + 1),
                                command=lambda i=mon["index"]: self.open_in_monitor(c, i))
             m.add_cascade(label="  " + tr("Abrir en monitor"), menu=mm)
+        m.add_command(label="  " + tr("Atajo global…"),
+                      command=lambda: self.open_hotkeys(preset="clone:" + c.id))
         m.add_separator()
         m.add_command(label="  " + tr("Copiar comando de lanzamiento"), command=lambda: self.copy_launch_command(c))
         m.add_command(label="  " + tr("Abrir carpeta de datos"), command=card._open_folder)
@@ -1478,8 +1508,9 @@ class App(ctk.CTk):
         self._run_busy(tr("Importando configuracion…"), lambda: self.manager.import_config(path, replace=False),
                        lambda n: (self._img_cache.clear(), self._toast(tr("{n} clones importados").format(n=n)), self.refresh()))
 
-    def restore_backup(self):
+    def restore_backup(self, initialdir=None):
         path = filedialog.askopenfilename(parent=self, title=tr("Restaurar copia de un clon"),
+                                          initialdir=initialdir,
                                           filetypes=[("AppCloner backup", "*.acbackup"), ("ZIP", "*.zip"), (tr("Todos"), "*.*")])
         if not path:
             return
@@ -1703,7 +1734,216 @@ class App(ctk.CTk):
             pass
 
     def open_donate(self):
-        self._open_url("https://ko-fi.com/eazyhood")
+        self._open_url(plus_config.DONATE_URL)
+
+    # ---------------------------------------------------------- AppCloner Plus
+    def plus_status(self):
+        return lic.status(self.settings)
+
+    def plus_active(self) -> bool:
+        return self.plus_status().active
+
+    def _plus_label(self) -> str:
+        st = self.plus_status()
+        if st.state == "licensed":
+            return tr("Plus activo")
+        if st.state == "trial":
+            return tr("Plus · prueba: {days}").format(days=days_text(st.trial_days_left))
+        return "AppCloner Plus"
+
+    def open_plus(self, feature=None):
+        dlg = PlusDialog(self, self, feature)
+        self.wait_window(dlg)
+
+    def _need_plus(self, feature) -> bool:
+        """True si esa funcion de Plus se puede usar ahora.
+
+        Sin Plus, abre la explicacion (con esa funcion resaltada) y vuelve a
+        mirar al cerrarse: quien acaba de empezar la prueba o de activar su clave
+        entra directamente en lo que habia pedido.
+        """
+        if self.plus_active():
+            return True
+        self.open_plus(feature)
+        return self.plus_active()
+
+    def open_autobackup(self):
+        if self._need_plus("autobackup"):
+            AutoBackupDialog(self, self)
+
+    def open_hotkeys(self, preset=None):
+        if self._need_plus("hotkeys"):
+            HotkeysDialog(self, self, preset)
+
+    def open_layout(self):
+        if self._need_plus("layouts"):
+            LayoutDialog(self, self)
+
+    def on_plus_changed(self):
+        """Plus se activo, se quito o empezo la prueba: poner al dia lo que cuelga de el.
+
+        No reconstruye la ventana: esto se llama con el dialogo de Plus abierto, y
+        `_rebuild` destruye todos los hijos de la raiz, el dialogo incluido.
+        """
+        try:
+            self.plus_btn.configure(text=" " + self._plus_label())
+        except Exception:
+            pass
+        self.apply_hotkeys()
+        self._sync_autobackup_bg()
+
+    def _plus_startup(self):
+        st = self.plus_status()
+        if st.active:
+            self.apply_hotkeys()
+        elif st.state == "trial_over" and not self.settings.get("plus_trial_over_seen"):
+            # Una vez, y en la linea de avisos: no un cuadro que haya que cerrar.
+            self.settings.set("plus_trial_over_seen", True)
+            self.after(1800, lambda: self._toast(
+                tr("La prueba de AppCloner Plus termino. Todo lo demas sigue igual."),
+                theme.AMBER))
+        self._sync_autobackup_bg()
+
+    def _sync_autobackup_bg(self):
+        """Deja la tarea de la copia automatica como toca, sin frenar la ventana.
+
+        Solo si la copia esta activada en los ajustes: quien nunca la uso no tiene
+        por que pagar una consulta al Programador de tareas en cada arranque.
+        """
+        if not self.settings.get("autobackup_enabled"):
+            return
+        active = self.plus_active()
+        threading.Thread(target=lambda: autobackup.sync_schedule(self.settings, active),
+                         daemon=True).start()
+
+    def apply_hotkeys(self) -> list:
+        """(Re)registra los atajos guardados. Devuelve los que Windows rechazo."""
+        if not self.plus_active():
+            self.hotkeys.stop()
+            self.hotkeys_failed = []
+            return []
+        self.hotkeys_failed = list(self.hotkeys.start(self.settings.get("hotkeys")))
+        return list(self.hotkeys_failed)
+
+    def _hotkey_from_thread(self, binding):
+        try:
+            self.after(0, lambda: self.on_hotkey(binding))
+        except Exception:
+            pass
+
+    def on_hotkey(self, binding):
+        """Se pulso un atajo global (ya en el hilo de la interfaz)."""
+        if not self.plus_active():
+            return
+        action = str(binding.get("action") or "")
+        if action == hotkeys.ACTION_SHOW:
+            self.show_from_tray()
+            return
+        if action == hotkeys.ACTION_TILE:
+            self.tile_now()
+            return
+        kind, _, ident = action.partition(":")
+        if kind == "clone":
+            clone = self.manager.store.get(ident)
+            if clone is None:
+                self._toast(tr("El clon de ese atajo ya no existe"), theme.AMBER)
+                return
+            if self.manager.focus_clone(clone):
+                return                     # ya estaba abierto: al frente y listo
+            if (clone.locked and security.has_pin()) or self.needs_pw(clone):
+                # El PIN se pide en un dialogo del gestor; con el gestor en la
+                # bandeja ese dialogo no se veria y el atajo pareceria no hacer nada.
+                self.show_from_tray()
+            self.launch_clone(clone)
+        elif kind == "profile":
+            prof = self.manager.profiles.get(ident)
+            if prof is None:
+                self._toast(tr("El perfil de ese atajo ya no existe"), theme.AMBER)
+                return
+            self.run_profile(prof)
+
+    def tile_now(self, ids=None):
+        """Organiza en mosaico las ventanas de los clones abiertos (o de `ids`)."""
+        if not self.plus_active():
+            return
+        try:
+            monitor = int(self.settings.get("layout_monitor") or 0)
+        except (TypeError, ValueError):
+            monitor = 0
+        placed, missing = self.manager.tile_windows(
+            monitor, str(self.settings.get("layout_mode") or "grid"), ids)
+        if not placed:
+            self._toast(tr("No hay ventanas de clones abiertos que organizar"), theme.AMBER)
+            return
+        msg = (tr("1 ventana organizada") if placed == 1
+               else tr("{n} ventanas organizadas").format(n=placed))
+        if missing:
+            msg += "  ·  " + tr("{n} sin ventana que mover").format(n=missing)
+        self._toast(msg)
+
+    def _tile_when_ready(self, ids, expect: int, tries: int = 36):
+        """Organiza las ventanas de un perfil cuando ya existen.
+
+        Abrir un clon no es tener su ventana: una app tarda de uno a quince
+        segundos en pintarla. Se mira cada 0,7 s (hasta ~25 s) y se organiza cuando
+        estan todas las que se lanzaron, o las que haya al agotar la espera.
+        """
+        found, _missing = self.manager.running_windows(ids)
+        if len(found) >= expect or tries <= 0:
+            if found:
+                # Margen final: muchas apps restauran su ultimo tamano justo
+                # despues de aparecer, y desharian el mosaico recien hecho.
+                self.after(1500, lambda: self.tile_now(ids))
+            return
+        self.after(700, lambda: self._tile_when_ready(ids, expect, tries - 1))
+
+    def run_autobackup(self, parent=None, done=None):
+        """Copia ahora la sesion de todos los clones, con barra y cancelable."""
+        if not self.plus_active():
+            return
+        owner = parent or self
+        prog = LazyProgress(owner, tr("Copiando las sesiones…"))
+        state: dict = {}
+
+        def on_progress(i, total, name):
+            frac = (i / total) if total else 1.0
+            try:
+                self.after(0, lambda: prog.update_progress(frac, name))
+            except Exception:
+                pass
+
+        def worker():
+            try:
+                state["rep"] = autobackup.run_from_settings(
+                    self.settings, clones=list(self.manager.clones),
+                    on_progress=on_progress, cancel=prog.cancel_event)
+            except Exception as exc:      # noqa: BLE001
+                state["error"] = exc
+            try:
+                self.after(0, finish)
+            except Exception:
+                pass
+
+        def finish():
+            prog.close()
+            rep = state.get("rep")
+            if rep is None:
+                alert(owner, tr("No se pudo hacer la copia"), str(state.get("error") or ""))
+                return
+            if rep.busy:
+                self._toast(tr("Ya hay una copia en marcha"), theme.AMBER)
+            elif rep.cancelled:
+                self._toast(tr("Copia cancelada"), theme.AMBER)
+            elif rep.errors:
+                self._toast(tr("Copia terminada con errores: {n}").format(n=len(rep.errors)),
+                            theme.RED)
+            else:
+                self._toast(tr("Copia hecha. Clones copiados: {n} ({mb} MB)").format(
+                    n=len(rep.saved), mb=rep.total_mb), theme.GREEN)
+            if done:
+                done(rep)
+
+        threading.Thread(target=worker, daemon=True).start()
 
     # -------------------------------------------------------------- tray/cierre
     def show_from_tray(self):
@@ -1723,6 +1963,10 @@ class App(ctk.CTk):
     def quit_app(self):
         try:
             self.tray.stop()
+        except Exception:
+            pass
+        try:
+            self.hotkeys.stop()            # suelta los atajos globales
         except Exception:
             pass
         # Aqui se instala la version nueva: la app se esta cerrando, asi que el

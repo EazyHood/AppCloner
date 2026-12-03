@@ -5,6 +5,7 @@
   python -m appcloner --profile PID   -> lanza un perfil de arranque (grupo de clones)
   python -m appcloner --clone RUTA    -> abre el gestor y precarga Nuevo clon con esa app
   python -m appcloner --list          -> lista los clones
+  python -m appcloner --backup-all    -> copia las sesiones (tarea de AppCloner Plus)
   python -m appcloner --help          -> ayuda (antes esto abria la ventana)
 """
 from __future__ import annotations
@@ -146,6 +147,33 @@ def _update(apply_now: bool) -> int:
     return 0
 
 
+def _backup_all() -> int:
+    """Copia la sesion de todos los clones (AppCloner Plus).
+
+    La llama la tarea programada de las copias automaticas, con o sin el gestor
+    abierto. No escribe en `clones.json`: el gestor abierto lo reescribe entero y
+    dos escritores se pisarian.
+    """
+    from .core import autobackup, i18n, winextra
+    from .core import license as lic
+    from .core.i18n import tr
+    from .core.settings import Settings
+    settings = Settings()
+    if not lic.active(settings):
+        # La prueba termino o se quito la licencia: la tarea no tiene nada que
+        # hacer, y despertar cada dia para nada es ruido en el equipo de otro.
+        autobackup.unschedule()
+        return 6
+    rep = autobackup.run_from_settings(settings)
+    if rep.busy:
+        return 0
+    if rep.errors and settings.get("notifications"):
+        i18n.set_language(settings.get("language"))
+        winextra.toast("AppCloner", tr("La copia automatica termino con errores ({n}). Abre "
+                                       "«Copias automaticas» para verlos.").format(n=len(rep.errors)))
+    return 7 if rep.errors else 0
+
+
 def _selftest() -> int:
     """Importa la app y sale 0. Sirve de smoke test del .exe empaquetado en CI."""
     try:
@@ -165,6 +193,7 @@ _USAGE = """AppCloner {version} - clona apps de Windows con sesiones independien
   appcloner --list              lista los clones y su metodo de aislamiento
   appcloner --update            busca, descarga y verifica la version nueva
   appcloner --update --now      y la instala al terminar este proceso
+  appcloner --backup-all        copia la sesion de todos los clones (AppCloner Plus)
   appcloner --version           muestra la version
   appcloner --help              muestra esta ayuda
 """
@@ -190,6 +219,8 @@ def main() -> int:
         return _selftest()
     if argv and argv[0] == "--update":
         return _update("--now" in argv[1:])
+    if argv and argv[0] == "--backup-all":
+        return _backup_all()
     if argv and argv[0] in ("--launch", "-l") and len(argv) >= 2:
         return _launch(argv[1])
     if argv and argv[0] == "--profile" and len(argv) >= 2:

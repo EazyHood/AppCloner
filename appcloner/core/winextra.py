@@ -80,14 +80,37 @@ def monitors() -> list[dict]:
             _fields_ = [("left", wintypes.LONG), ("top", wintypes.LONG),
                         ("right", wintypes.LONG), ("bottom", wintypes.LONG)]
 
+        class MONITORINFO(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", RECT),
+                        ("rcWork", RECT), ("dwFlags", wintypes.DWORD)]
+
         MonitorEnumProc = ctypes.WINFUNCTYPE(
             wintypes.BOOL, wintypes.HMONITOR, wintypes.HDC,
             ctypes.POINTER(RECT), wintypes.LPARAM)
 
+        # Con los tipos declarados: un HMONITOR pasado como entero suelto se
+        # trunca a 32 bits en Windows de 64.
+        typed = ctypes.WinDLL("user32")
+        typed.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(MONITORINFO)]
+        typed.GetMonitorInfoW.restype = wintypes.BOOL
+
         def cb(hmon, hdc, lprc, lparam):
             r = lprc.contents
-            results.append({"x": r.left, "y": r.top,
-                            "w": r.right - r.left, "h": r.bottom - r.top})
+            mon = {"x": r.left, "y": r.top,
+                   "w": r.right - r.left, "h": r.bottom - r.top}
+            # Area de trabajo: el monitor menos la barra de tareas. Es donde
+            # caben las ventanas; colocar contra el monitor entero las mete
+            # debajo de la barra.
+            mon["work"] = (mon["x"], mon["y"], mon["w"], mon["h"])
+            try:
+                info = MONITORINFO()
+                info.cbSize = ctypes.sizeof(MONITORINFO)
+                if typed.GetMonitorInfoW(hmon, ctypes.byref(info)):
+                    wk = info.rcWork
+                    mon["work"] = (wk.left, wk.top, wk.right - wk.left, wk.bottom - wk.top)
+            except Exception:
+                pass
+            results.append(mon)
             return True
 
         user32.EnumDisplayMonitors(None, None, MonitorEnumProc(cb), 0)
@@ -158,3 +181,120 @@ def pid_window_bounds(pid: int):
     r = RECT()
     user32.GetWindowRect(hwnd, ctypes.byref(r))
     return (r.left, r.top, r.right - r.left, r.bottom - r.top)
+
+
+# ------------------------------------------- ventanas de los clones (Plus) ---
+# Todo lo de abajo usa un user32 propio con los tipos declarados. Con
+# `ctypes.windll.user32` a secas los identificadores viajan como enteros de 32
+# bits y los errores salen lejos de aqui, en la ventana equivocada.
+_TYPED = None
+
+
+def _typed_user32():
+    global _TYPED
+    if _TYPED is None:
+        import ctypes
+        from ctypes import wintypes
+        u = ctypes.WinDLL("user32", use_last_error=True)
+        for name in ("IsWindow", "IsIconic", "IsZoomed", "SetForegroundWindow"):
+            getattr(u, name).argtypes = [wintypes.HWND]
+            getattr(u, name).restype = wintypes.BOOL
+        u.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+        u.ShowWindow.restype = wintypes.BOOL
+        u.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+        u.GetWindowRect.restype = wintypes.BOOL
+        u.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
+                                   ctypes.c_int, ctypes.c_int, wintypes.UINT]
+        u.SetWindowPos.restype = wintypes.BOOL
+        _TYPED = u
+    return _TYPED
+
+
+def window_of_pid(pid: int | None):
+    """Ventana principal (visible, con titulo) del proceso, o None."""
+    if sys.platform != "win32" or not pid:
+        return None
+    try:
+        return _top_window_of_pid(int(pid))
+    except Exception:
+        return None
+
+
+def work_area(index: int = 0) -> tuple[int, int, int, int] | None:
+    """(x, y, ancho, alto) util del monitor `index`, o None si no existe."""
+    mons = monitors()
+    if not mons:
+        return None
+    if not 0 <= index < len(mons):
+        index = next((i for i, m in enumerate(mons) if m.get("primary")), 0)
+    return tuple(mons[index]["work"])
+
+
+def frame_margins(outer, visible) -> tuple[int, int, int, int]:
+    """Borde invisible de una ventana: (izquierda, arriba, derecha, abajo).
+
+    En Windows 10 y 11 el rectangulo de una ventana incluye unos 7 px de borde
+    transparente para poder redimensionarla. Colocar dos ventanas pegadas por ese
+    rectangulo deja una rendija de 14 px entre lo que se VE. `outer` es el
+    rectangulo de la ventana y `visible` el del marco que dibuja DWM.
+
+    Unos margenes negativos o enormes no son un borde: son dos medidas tomadas
+    en escalas distintas (un proceso sin reconocimiento de PPP). Ahi no se
+    compensa nada, que es preferible a mandar la ventana fuera de sitio.
+    """
+    left = visible[0] - outer[0]
+    top = visible[1] - outer[1]
+    right = outer[2] - visible[2]
+    bottom = outer[3] - visible[3]
+    if all(0 <= v <= 24 for v in (left, top, right, bottom)):
+        return left, top, right, bottom
+    return 0, 0, 0, 0
+
+
+def place_window(hwnd, x: int, y: int, w: int, h: int) -> bool:
+    """Lleva la ventana a ese rectangulo VISIBLE, sin activarla.
+
+    Una ventana maximizada o minimizada ignora la posicion que se le pida: antes
+    se restaura (sin darle el foco, o cada ventana colocada le quitaria el
+    teclado a lo que la persona este usando).
+    """
+    if sys.platform != "win32" or not hwnd:
+        return False
+    import ctypes
+    from ctypes import wintypes
+    u = _typed_user32()
+    if not u.IsWindow(hwnd):
+        return False
+    if u.IsIconic(hwnd) or u.IsZoomed(hwnd):
+        u.ShowWindow(hwnd, 4)                         # SW_SHOWNOACTIVATE
+    left = top = right = bottom = 0
+    outer = wintypes.RECT()
+    if u.GetWindowRect(hwnd, ctypes.byref(outer)):
+        try:
+            dwm = ctypes.WinDLL("dwmapi")
+            dwm.DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD,
+                                                  ctypes.c_void_p, wintypes.DWORD]
+            dwm.DwmGetWindowAttribute.restype = ctypes.c_long
+            vis = wintypes.RECT()
+            # 9 = DWMWA_EXTENDED_FRAME_BOUNDS
+            if dwm.DwmGetWindowAttribute(hwnd, 9, ctypes.byref(vis), ctypes.sizeof(vis)) == 0:
+                left, top, right, bottom = frame_margins(
+                    (outer.left, outer.top, outer.right, outer.bottom),
+                    (vis.left, vis.top, vis.right, vis.bottom))
+        except (OSError, AttributeError):
+            pass
+    # 0x0004 SWP_NOZORDER | 0x0010 SWP_NOACTIVATE
+    return bool(u.SetWindowPos(hwnd, None, int(x) - left, int(y) - top,
+                               int(w) + left + right, int(h) + top + bottom, 0x0014))
+
+
+def focus_window(hwnd) -> bool:
+    """Trae la ventana al frente (restaurandola si estaba minimizada)."""
+    if sys.platform != "win32" or not hwnd:
+        return False
+    u = _typed_user32()
+    if not u.IsWindow(hwnd):
+        return False
+    if u.IsIconic(hwnd):
+        u.ShowWindow(hwnd, 9)                         # SW_RESTORE
+    return bool(u.SetForegroundWindow(hwnd))
