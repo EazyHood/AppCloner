@@ -42,6 +42,14 @@ jobs:
           }
           "Version $code"
 
+      - name: AppCloner Plus can be bought
+        shell: pwsh
+        run: |
+          # La version ofrece una prueba de 14 dias de AppCloner Plus. Sin tienda
+          # configurada en plus_config, quien la pruebe no tendria donde comprar
+          # al terminar: esa version no debe salir.
+          python -c "import sys; from appcloner.core import plus_config as c; ok, why = c.release_ready(); print(why or 'Tienda configurada.'); sys.exit(0 if ok else 1)"
+
       - name: Lint and tests
         run: |
           pip install ruff pytest
