@@ -1,0 +1,499 @@
+"""Copias automaticas de las sesiones de los clones (AppCloner Plus).
+
+La copia de un clon ya existia y sigue siendo gratis: menu del clon, «Copia de
+seguridad». Lo que anade Plus es que ocurra SOLA: todos los clones, cada dia o
+cada semana, guardando las ultimas N de cada uno en la carpeta que se elija. Una
+sesion es lo unico de un clon que no se puede volver a crear con dos clics —es
+volver a iniciar sesion, con su verificacion en dos pasos, en cada cuenta—, y el
+dia que se pierde es tarde para acordarse de la copia manual.
+
+Decisiones que no son obvias:
+
+- **Un clon abierto no se copia.** Sus bases SQLite estan a medio escribir y la
+  copia saldria corrupta sin avisar. Se anota como «abierto» y entra en la
+  siguiente pasada. Preguntar si esta abierto no puede escribir en `clones.json`:
+  esto corre tambien desde una tarea programada, con el gestor abierto al lado,
+  y el gestor reescribe ese archivo entero.
+- **Mismo formato que la copia manual** (`.acbackup`): lo que se guarda aqui se
+  restaura con «Restaurar copia de un clon», que es gratis. Si Plus se desactiva,
+  las copias siguen siendo de quien las hizo.
+- **Solo la sesion.** Sin cache, sin cerrojos y sin los enlaces a la instalacion
+  de la app (ver `duplicate`): es lo que separa una copia de 40 MB de una de 2 GB.
+- **Un clon cifrado con EFS se salta.** Leerlo lo descifra, y el zip quedaria en
+  claro junto a una carpeta que su dueno cifro a proposito.
+- **Se escribe en `.part` y se renombra al final.** Un corte a mitad no deja un
+  archivo con nombre de copia buena y medio contenido.
+- **La tarea se registra con XML, no con las banderas de `schtasks`.** Por
+  banderas no se puede pedir que corra con bateria ni que recupere una ejecucion
+  perdida, y en un portatil eso es que la copia no ocurra casi nunca.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+from dataclasses import asdict, dataclass, field
+from datetime import datetime
+from pathlib import Path
+from xml.sax.saxutils import escape
+
+from . import duplicate as dup
+from . import logs, paths, syscmd, winproc
+
+TASK_NAME = "AppCloner_AutoBackup"
+EXT = ".acbackup"
+NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
+
+# Motivos por los que un clon se salta (la interfaz los traduce).
+SKIP_OPEN = "open"
+SKIP_EMPTY = "empty"
+SKIP_GUEST = "guest"
+SKIP_ENCRYPTED = "encrypted"
+
+# Solo se rotan archivos con el nombre que pone este modulo. En esa carpeta puede
+# haber copias hechas a mano, y borrarlas por estar «de mas» seria imperdonable.
+_OURS = re.compile(r"^\d{4}-\d{2}-\d{2}_\d{6}" + re.escape(EXT) + r"$")
+_BAD_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+_HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+
+
+class Cancelled(Exception):
+    pass
+
+
+def task_name() -> str:
+    """Nombre de la tarea programada de ESTE almacen de datos.
+
+    El `.exe` instalado usa el nombre fijo. Cualquier otra forma de ejecutar
+    AppCloner (desde el codigo fuente, o con `APPCLONER_DATA` apuntando a otra
+    carpeta, como hacen las pruebas) usa un nombre propio derivado de su carpeta
+    de datos. Sin esto, abrir el proyecto desde fuente y activar la copia
+    reescribiria la tarea del `.exe` de verdad para que lanzase `pythonw -m
+    appcloner` sobre OTROS clones; y una prueba que desactivase la copia borraria
+    la tarea real de quien la ejecuta.
+    """
+    if getattr(sys, "frozen", False) and not os.environ.get("APPCLONER_DATA"):
+        return TASK_NAME
+    digest = hashlib.sha256(str(paths.data_dir()).lower().encode("utf-8")).hexdigest()[:8]
+    return f"{TASK_NAME}_{digest}"
+
+
+@dataclass
+class Report:
+    """Lo que paso en una pasada de copias."""
+
+    dest: str = ""
+    started: str = ""
+    finished: str = ""
+    saved: list = field(default_factory=list)      # {"name", "file", "mb", "unreadable"}
+    skipped: list = field(default_factory=list)    # {"name", "reason"}
+    errors: list = field(default_factory=list)     # {"name", "error"}
+    cancelled: bool = False
+    busy: bool = False                             # ya habia otra pasada en marcha
+
+    @property
+    def total_mb(self) -> float:
+        return round(sum(s.get("mb", 0.0) for s in self.saved), 1)
+
+
+# ------------------------------------------------------------------ carpetas ---
+def default_dir() -> Path:
+    """Documentos\\AppCloner Backups (la carpeta Documentos REAL, que con OneDrive
+    no es `%USERPROFILE%\\Documents`)."""
+    docs = None
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            from ctypes import wintypes
+            buf = ctypes.create_unicode_buffer(wintypes.MAX_PATH)
+            # CSIDL_PERSONAL = 5 («Mis documentos»).
+            if ctypes.windll.shell32.SHGetFolderPathW(None, 5, None, 0, buf) == 0 and buf.value:
+                docs = Path(buf.value)
+        except Exception:
+            docs = None
+    return (docs or Path.home() / "Documents") / "AppCloner Backups"
+
+
+def dest_dir(settings) -> Path:
+    custom = str(settings.get("autobackup_dir") or "").strip()
+    return Path(custom) if custom else default_dir()
+
+
+def _safe_name(name: str) -> str:
+    out = _BAD_CHARS.sub("_", name or "").strip(" .")
+    return (out or "clon")[:60].rstrip(" .")
+
+
+def clone_folder(dest: Path, clone) -> Path:
+    """Carpeta de las copias de un clon: «Nombre [id]».
+
+    El id manda. Si el clon cambio de nombre, su carpeta se renombra en vez de
+    abrir otra: con dos carpetas, la vieja no se rotaria nunca y la nueva
+    empezaria sin historial.
+    """
+    wanted = dest / f"{_safe_name(clone.name)} [{clone.id}]"
+    suffix = f" [{clone.id}]"
+    try:
+        for d in dest.iterdir():
+            if d.is_dir() and d.name.endswith(suffix) and d != wanted:
+                try:
+                    d.rename(wanted)
+                except OSError:
+                    return d              # no se pudo renombrar: se sigue en la vieja
+                break
+    except OSError:
+        pass
+    return wanted
+
+
+def list_backups(folder: Path) -> list[Path]:
+    """Copias automaticas de una carpeta, de la mas antigua a la mas nueva."""
+    try:
+        return sorted(p for p in folder.iterdir() if p.is_file() and _OURS.match(p.name))
+    except OSError:
+        return []
+
+
+def prune(folder: Path, keep: int) -> int:
+    """Deja las `keep` copias mas nuevas. Devuelve cuantas borro."""
+    keep = max(1, int(keep))
+    removed = 0
+    for old in list_backups(folder)[:-keep]:
+        try:
+            old.unlink()
+            removed += 1
+        except OSError:
+            pass
+    # Restos de una pasada cortada (apagon, proceso matado): no son copias.
+    try:
+        for part in folder.glob("*" + EXT + ".part"):
+            try:
+                part.unlink()
+            except OSError:
+                pass
+    except OSError:
+        pass
+    return removed
+
+
+# ------------------------------------------------------------------ un clon ---
+def is_open(clone) -> bool:
+    """True si el clon esta en uso. No escribe nada (ver la cabecera)."""
+    if dup.profile_in_use(clone.id):
+        return True
+    pid = getattr(clone, "last_pid", None)
+    return bool(pid and winproc.pid_alive(pid) and winproc.pid_matches(pid, clone.target))
+
+
+def skip_reason(clone) -> str:
+    """Por que NO se copia este clon ahora, o "" si se puede copiar."""
+    if getattr(clone, "ephemeral", False):
+        return SKIP_GUEST                 # su sesion se borra al cerrar: no hay que guardar
+    if getattr(clone, "encrypted", False):
+        return SKIP_ENCRYPTED
+    if is_open(clone):
+        return SKIP_OPEN
+    if not dup.has_session(clone.id):
+        return SKIP_EMPTY
+    return ""
+
+
+def write_backup(clone, zip_path: Path, cancel=None) -> tuple[int, int]:
+    """Escribe la copia de `clone` en `zip_path`. Devuelve (archivos, ilegibles).
+
+    Mismo contenido que `backup.backup_clone` (ficha + `profile/…`), con la
+    seleccion de archivos de `duplicate` y escritura atomica.
+    """
+    zip_path = Path(zip_path)
+    zip_path.parent.mkdir(parents=True, exist_ok=True)
+    part = zip_path.with_name(zip_path.name + ".part")
+    root, files = dup.session_files(clone.id, include_cache=False)
+    done = unreadable = 0
+    try:
+        # Nivel 3: en perfiles de cientos de MB el nivel por defecto (6) tarda el
+        # doble para ahorrar un 3 %; ya van casi todos los archivos comprimidos.
+        # `strict_timestamps=False`: un archivo con fecha anterior a 1980 (pasa en
+        # perfiles restaurados) haria fallar la copia ENTERA del clon.
+        with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED, compresslevel=3,
+                             strict_timestamps=False) as z:
+            z.writestr("clone.json", json.dumps(asdict(clone), ensure_ascii=False, indent=2))
+            for rel in files:
+                if cancel is not None and cancel.is_set():
+                    raise Cancelled()
+                try:
+                    z.write(root / rel, "profile/" + rel.as_posix())
+                    done += 1
+                except OSError:
+                    unreadable += 1       # bloqueado o borrado mientras se leia
+        os.replace(part, zip_path)
+    except BaseException:
+        try:
+            part.unlink()
+        except OSError:
+            pass
+        raise
+    return done, unreadable
+
+
+# ------------------------------------------------------------------ la pasada ---
+def _lock_file() -> Path:
+    return paths.data_dir() / "autobackup.lock"
+
+
+def _take_lock() -> bool:
+    lock = _lock_file()
+    try:
+        pid = int(lock.read_text(encoding="utf-8").strip() or "0")
+    except (OSError, ValueError):
+        pid = 0
+    if pid and pid != os.getpid() and winproc.pid_alive(pid):
+        return False
+    try:
+        lock.write_text(str(os.getpid()), encoding="utf-8")
+    except OSError:
+        pass                              # sin cerrojo se copia igual
+    return True
+
+
+def _release_lock() -> None:
+    try:
+        _lock_file().unlink()
+    except OSError:
+        pass
+
+
+def _now() -> datetime:
+    return datetime.now().astimezone()
+
+
+def run(clones, dest, keep: int = 5, on_progress=None, cancel=None) -> Report:
+    """Copia la sesion de cada clon de `clones` en `dest` y rota las antiguas.
+
+    `on_progress(hechos, total, nombre)` es para la barra; `cancel` es un
+    `threading.Event`. Nunca lanza por un clon que falle: lo apunta y sigue con el
+    siguiente, porque una copia de nueve clones vale mas que ninguna de diez.
+    """
+    dest = Path(dest)
+    rep = Report(dest=str(dest), started=_now().isoformat(timespec="seconds"))
+    if not _take_lock():
+        rep.busy = True
+        rep.finished = rep.started
+        return rep
+    try:
+        try:
+            dest.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            rep.errors.append({"name": "", "error": f"{dest}: {exc}"})
+            return rep
+        todo = list(clones)
+        for i, clone in enumerate(todo):
+            if cancel is not None and cancel.is_set():
+                rep.cancelled = True
+                break
+            if on_progress is not None:
+                try:
+                    on_progress(i, len(todo), clone.name)
+                except Exception:
+                    pass
+            reason = skip_reason(clone)
+            if reason:
+                rep.skipped.append({"name": clone.name, "reason": reason})
+                continue
+            folder = clone_folder(dest, clone)
+            try:
+                # Sin sitio, mejor decirlo que dejar el disco lleno a mitad de zip.
+                _n, size = dup.estimate(clone.id, include_cache=False)
+                folder.mkdir(parents=True, exist_ok=True)
+                if shutil.disk_usage(folder).free < size + 64 * 1024 * 1024:
+                    rep.errors.append({"name": clone.name, "error": "disk"})
+                    continue
+                target = folder / (_now().strftime("%Y-%m-%d_%H%M%S") + EXT)
+                files, unreadable = write_backup(clone, target, cancel)
+                rep.saved.append({
+                    "name": clone.name, "file": str(target), "files": files,
+                    "mb": round(target.stat().st_size / (1024 * 1024), 1),
+                    "unreadable": unreadable})
+                prune(folder, keep)
+            except Cancelled:
+                rep.cancelled = True
+                break
+            except (OSError, zipfile.BadZipFile, ValueError) as exc:
+                rep.errors.append({"name": clone.name, "error": str(exc)})
+        if on_progress is not None and not rep.cancelled:
+            try:
+                on_progress(len(todo), len(todo), "")
+            except Exception:
+                pass
+    finally:
+        rep.finished = _now().isoformat(timespec="seconds")
+        _release_lock()
+    return rep
+
+
+def _report_file() -> Path:
+    return paths.data_dir() / "autobackup_last.json"
+
+
+def save_report(rep: Report) -> None:
+    try:
+        paths.write_atomic(_report_file(), json.dumps(asdict(rep), indent=2, ensure_ascii=False))
+    except OSError:
+        pass
+
+
+def last_report() -> dict | None:
+    try:
+        data = json.loads(_report_file().read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def run_from_settings(settings, clones=None, on_progress=None, cancel=None) -> Report:
+    """La pasada completa con lo que diga Preferencias; guarda el resultado."""
+    if clones is None:
+        from .model import CloneStore
+        clones = CloneStore().clones       # solo lectura: aqui no se guarda nada
+    try:
+        keep = int(settings.get("autobackup_keep") or 5)
+    except (TypeError, ValueError):
+        keep = 5
+    rep = run(clones, dest_dir(settings), keep, on_progress=on_progress, cancel=cancel)
+    if not rep.busy:
+        save_report(rep)
+        logs.log("autobackup", f"{len(rep.saved)} ok / {len(rep.skipped)} saltados / "
+                               f"{len(rep.errors)} errores / {rep.total_mb} MB")
+    return rep
+
+
+# ------------------------------------------------------------------ la tarea ---
+def clean_time(hhmm: str) -> str:
+    hhmm = str(hhmm or "").strip()
+    return hhmm if _HHMM.match(hhmm) else "13:00"
+
+
+def task_xml(command: str, arguments: str, workdir: str, when: str = "DAILY",
+             hhmm: str = "13:00", start: datetime | None = None) -> str:
+    """Definicion de la tarea programada.
+
+    Lo que no se puede pedir con `schtasks /Create /SC ...`:
+    - que corra con el portatil en bateria (por defecto NO corre, y se detiene si
+      se desenchufa a mitad);
+    - que recupere la ejecucion si el equipo estaba apagado a esa hora.
+    """
+    days = 7 if when == "WEEKLY" else 1
+    start = start or datetime.now()
+    boundary = start.strftime("%Y-%m-%d") + "T" + clean_time(hhmm) + ":00"
+    return f"""<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>AppCloner Plus: copia automatica de las sesiones de los clones.</Description>
+  </RegistrationInfo>
+  <Triggers>
+    <CalendarTrigger>
+      <StartBoundary>{boundary}</StartBoundary>
+      <Enabled>true</Enabled>
+      <ScheduleByDay>
+        <DaysInterval>{days}</DaysInterval>
+      </ScheduleByDay>
+    </CalendarTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>false</Hidden>
+    <RunOnlyIfIdle>false</RunOnlyIfIdle>
+    <WakeToRun>false</WakeToRun>
+    <ExecutionTimeLimit>PT6H</ExecutionTimeLimit>
+    <Priority>7</Priority>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>{escape(command)}</Command>
+      <Arguments>{escape(arguments)}</Arguments>
+      <WorkingDirectory>{escape(workdir)}</WorkingDirectory>
+    </Exec>
+  </Actions>
+</Task>
+"""
+
+
+def _schtasks(args) -> subprocess.CompletedProcess:
+    return subprocess.run([syscmd.system32("schtasks.exe")] + args, capture_output=True,
+                          text=True, timeout=30, creationflags=NO_WINDOW)
+
+
+def schedule(when: str = "DAILY", hhmm: str = "13:00", task: str | None = None,
+             command: tuple | None = None) -> bool:
+    """Crea o reemplaza la tarea de la copia automatica. No necesita administrador."""
+    if sys.platform != "win32":
+        return False
+    task = task or task_name()
+    if command is None:
+        exe, base, workdir = paths.self_launcher()
+        command = (exe, subprocess.list2cmdline(list(base) + ["--backup-all"]), workdir)
+    xml = task_xml(command[0], command[1], command[2], when, hhmm)
+    fd, tmp = tempfile.mkstemp(prefix="appcloner_task_", suffix=".xml")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-16") as fh:      # con BOM, como lo declara
+            fh.write(xml)
+        return _schtasks(["/Create", "/TN", task, "/XML", tmp, "/F"]).returncode == 0
+    except (subprocess.SubprocessError, OSError):
+        return False
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
+def unschedule(task: str | None = None) -> bool:
+    if sys.platform != "win32":
+        return False
+    try:
+        return _schtasks(["/Delete", "/F", "/TN", task or task_name()]).returncode == 0
+    except (subprocess.SubprocessError, OSError):
+        return False
+
+
+def is_scheduled(task: str | None = None) -> bool:
+    if sys.platform != "win32":
+        return False
+    try:
+        return _schtasks(["/Query", "/TN", task or task_name()]).returncode == 0
+    except (subprocess.SubprocessError, OSError):
+        return False
+
+
+def sync_schedule(settings, plus_active: bool) -> bool:
+    """Deja la tarea como dicen los ajustes. True si quedo programada.
+
+    Se llama al guardar el dialogo y en cada arranque del gestor: asi la tarea
+    sigue apuntando al `.exe` aunque se haya movido de carpeta, y deja de existir
+    si la prueba de Plus termino (una tarea que despierta cada dia para no hacer
+    nada es ruido en el equipo de otro).
+    """
+    if plus_active and settings.get("autobackup_enabled"):
+        return schedule(str(settings.get("autobackup_when") or "DAILY"),
+                        clean_time(settings.get("autobackup_time")))
+    if is_scheduled():
+        unschedule()
+    return False

@@ -1,5 +1,71 @@
 # Changelog
 
+## v4.3.0 — AppCloner Plus
+
+AppCloner stays free: everything it did in 4.2 is still there, with no limits
+and no reminders. This version adds an optional, one-time **supporter
+license**, AppCloner Plus, that pays for the work on the app and unlocks three
+new features. It can be tried for 14 days from the sidebar, with no card and no
+account.
+
+### Automatic backups
+- Saves the session of every clone on a schedule, daily or weekly at a set
+  time, and keeps the last 3 to 30 of each, in any folder.
+- **A clone that is open is skipped, not copied half-written** (its SQLite
+  databases would be mid-write), and is picked up on the next run. The check
+  asks whether THAT profile is in use, through its lock file, not whether the
+  app is running somewhere else.
+- Same `.acbackup` format as the manual backup, so every copy restores with the
+  free *Restore a clone backup*. Guest clones are not copied (their session is
+  wiped on close by design), and neither are EFS-encrypted ones: reading them
+  decrypts them, and the zip would sit in plain text next to a folder its owner
+  encrypted on purpose.
+- Only the session travels: no cache, no single-instance locks and no junctions
+  to the app's install folder, the same selection as duplicating a clone.
+- Each backup is written to a `.part` file and renamed at the end, so a run cut
+  off by a power failure leaves no file that looks like a good backup. Rotation
+  only deletes files with the names it writes itself.
+- Runs from a Windows scheduled task registered from XML, because the
+  `schtasks` flags cannot ask for what a laptop needs: **run on battery** and
+  **catch up when the PC was off** at the scheduled time. The task never writes
+  `clones.json`, which the open manager rewrites whole.
+- New command: `appcloner --backup-all`.
+
+### Global hotkeys
+- One key combination per clone or launch profile: it brings the clone to the
+  front if it is open, and opens it if not. Arranging the windows and showing
+  AppCloner can have one too.
+- At least **two modifier keys** are required (Ctrl+Alt+1, not Ctrl+C). A global
+  hotkey stops reaching every other program, and with one modifier it could take
+  over an everyday shortcut.
+- When another program already owns a combination, Windows refuses it and the
+  dialog says so, instead of saving a hotkey that never fires.
+
+### Arrange windows
+- Tiles the windows of the open clones in a grid, columns or rows, inside the
+  monitor's work area (not under the taskbar), on the monitor you choose. It can
+  run by itself when a launch profile opens, once the windows actually exist.
+- Windows are moved without being activated, so arranging them does not take
+  the keyboard away from what you are typing in. The invisible border Windows
+  10/11 puts around each window is compensated, so tiles meet without a 14 px
+  gap.
+
+### The license never phones home
+- A **signed key** (`ACP1.…`) is verified on the PC with Ed25519 (RFC 8032,
+  implemented in pure Python and tested against the RFC vectors and a reference
+  library): no network, no expiry, nothing to install.
+- A **key from the store** is validated once, when *Activate* is pressed,
+  against the store's public endpoint. The app sends the key and the PC's name,
+  and never contacts the store again. The store's answer includes the buyer's
+  email and billing address; none of it is stored.
+- *Remove the license from this PC* frees the activation for a new PC.
+- It is a way to support the project, not copy protection: the source is public.
+
+### Releasing
+- The release workflow refuses to publish while `plus_config` has no store
+  configured. A version that offers a 14-day trial with nowhere to buy
+  afterwards should not exist.
+
 ## v4.2.0 — it updates itself, and it runs without the .exe
 
 ### Automatic updates

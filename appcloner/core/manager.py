@@ -623,6 +623,51 @@ class Manager:
                 n += 1
         return n
 
+    # --- ventanas de los clones (AppCloner Plus) ---
+    def running_windows(self, clone_ids=None) -> tuple[list, list]:
+        """(pares (clon, ventana), clones abiertos sin ventana localizable).
+
+        En el orden manual de los clones, para que al organizar cada uno caiga
+        siempre en la misma casilla. Un clon puede estar abierto y no tener
+        ventana que encontrar: cedio a otra instancia, o la app pinta su ventana
+        desde otro proceso que el que se lanzo.
+        """
+        wanted = None if clone_ids is None else set(clone_ids)
+        found, missing = [], []
+        for c in sorted(list(self.clones), key=lambda c: c.position):
+            if wanted is not None and c.id not in wanted:
+                continue
+            if not self.is_running(c.id):
+                continue
+            hwnd = winextra.window_of_pid(c.last_pid)
+            if hwnd:
+                found.append((c, hwnd))
+            else:
+                missing.append(c)
+        return found, missing
+
+    def tile_windows(self, monitor: int = 0, layout: str = "grid",
+                     clone_ids=None) -> tuple[int, int]:
+        """Organiza en mosaico las ventanas de los clones abiertos.
+
+        Devuelve (ventanas colocadas, clones abiertos que no se pudieron colocar).
+        """
+        from . import tiling
+        found, missing = self.running_windows(clone_ids)
+        area = winextra.work_area(monitor)
+        if not found or area is None:
+            return 0, len(missing)
+        placed = tiling.arrange([hwnd for _c, hwnd in found], area, layout)
+        logs.log("tile", f"{placed} / {layout}")
+        return placed, len(missing) + (len(found) - placed)
+
+    def focus_clone(self, clone: Clone) -> bool:
+        """Trae al frente la ventana de un clon abierto. False si no se pudo."""
+        if not self.is_running(clone.id):
+            return False
+        hwnd = winextra.window_of_pid(clone.last_pid)
+        return bool(hwnd) and winextra.focus_window(hwnd)
+
     # --- estadisticas / verificacion ---
     def stats_for(self, clone: Clone) -> dict:
         return stats.process_stats(clone.id)

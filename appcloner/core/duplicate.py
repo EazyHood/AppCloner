@@ -213,6 +213,20 @@ def _walk(root: Path, include_cache: bool):
     return dirs, files, n_links, n_locks
 
 
+def session_files(clone_id: str, include_cache: bool = False) -> tuple[Path, list[Path]]:
+    """(raiz del perfil, archivos de la sesion relativos a ella) de un clon.
+
+    Es la misma seleccion que copia `copy_profile` —sin enlaces, sin cerrojos y,
+    salvo que se pida, sin cache—, para quien necesite la sesion sin copiarla a
+    otro clon (las copias de seguridad automaticas).
+    """
+    root = paths.profile_path(clone_id)
+    if not root.is_dir():
+        return root, []
+    _dirs, files, _links, _locks = _walk(root, include_cache)
+    return root, files
+
+
 def estimate(clone_id: str, include_cache: bool = False) -> tuple[int, int]:
     """(archivos, bytes) que ocuparia copiar la sesion de este clon."""
     root = paths.profile_path(clone_id)
