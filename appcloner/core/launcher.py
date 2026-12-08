@@ -36,7 +36,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import health, links, msix
+from . import childenv, health, links, msix
 from . import target as target_mod
 from .model import Clone
 from .target import Resolved
@@ -140,7 +140,10 @@ def build_environment(clone: Clone, full_sandbox: bool | None = None,
     if full_sandbox is None:
         full_sandbox = getattr(clone, "full_sandbox", False)
     dirs = _profile_dirs(clone)
-    env = dict(os.environ)
+    # El entorno de AppCloner SIN lo que puso PyInstaller en el .exe: antes cada
+    # clon heredaba TCL_LIBRARY, TK_LIBRARY y las _PYI_* apuntando a la carpeta
+    # temporal del .exe, que desaparece al cerrar AppCloner. Ver core/childenv.
+    env = childenv.environment()
     strat = clone.strategy
     notes = warnings if warnings is not None else []
 
@@ -312,8 +315,11 @@ def launch(clone: Clone, full_sandbox: bool | None = None,
         cmd = sandbox.wrap_command(box, cmd)
 
     try:
-        proc = subprocess.Popen(cmd, env=env, cwd=workdir,
-                                creationflags=_CREATE_FLAGS, close_fds=True)
+        # Sin el directorio de DLL del .exe: si no, el clon carga por nombre DLL de
+        # la carpeta temporal de AppCloner (ver core/childenv).
+        with childenv.standard_dll_search():
+            proc = subprocess.Popen(cmd, env=env, cwd=workdir,
+                                    creationflags=_CREATE_FLAGS, close_fds=True)
     except OSError as exc:
         # Las apps de la Store viven en una carpeta protegida: si CreateProcess no
         # puede con el .exe, se activa el paquete por su AUMID, que es la via oficial.
@@ -411,9 +417,11 @@ def launch_as_account(clone: Clone, account: str, password: str) -> int:
     cmd = build_command(clone, res.exe)
     # env=None: la cuenta destino aporta su propio perfil/AppData/registro (ese
     # es el aislamiento). No propagamos os.environ del usuario actual (evita
-    # filtrar secretos y rutas de perfil inaccesibles a la otra cuenta).
+    # filtrar secretos y rutas de perfil inaccesibles a la otra cuenta). Y, como en
+    # `launch`, sin el directorio de DLL del .exe mientras se crea el proceso.
     try:
-        pid = accounts.launch_as(account, password, cmd, str(Path(res.exe).parent), None)
+        with childenv.standard_dll_search():
+            pid = accounts.launch_as(account, password, cmd, str(Path(res.exe).parent), None)
     except OSError as exc:
         raise LaunchError(str(exc)) from exc
     clone.last_opened = datetime.now(timezone.utc).isoformat(timespec="seconds")

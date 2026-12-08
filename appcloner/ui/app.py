@@ -262,8 +262,9 @@ class CloneCard(ctk.CTkFrame):
 
     def _open_folder(self):
         d = self.clone.profile_dir; d.mkdir(parents=True, exist_ok=True)
+        from ..core import childenv
         try:
-            os.startfile(str(d))  # type: ignore[attr-defined]
+            childenv.shell_open(str(d))
         except OSError:
             pass
 
@@ -1488,8 +1489,9 @@ class App(ctk.CTk):
                                               theme.GREEN if c else theme.RED), self.refresh()))
 
     def _open_data(self):
+        from ..core import childenv
         try:
-            os.startfile(str(paths.data_dir()))  # type: ignore[attr-defined]
+            childenv.shell_open(str(paths.data_dir()))
         except OSError:
             pass
 
@@ -1696,9 +1698,10 @@ class App(ctk.CTk):
                          v=__version__, error=res.get("error") or "?"))
 
     def _open_url(self, url):
+        # Si el navegador estaba cerrado, arranca como hijo de AppCloner: limpio.
+        from ..core import childenv
         try:
-            import webbrowser
-            webbrowser.open(url)
+            childenv.open_url(url)
         except Exception:
             pass
 
