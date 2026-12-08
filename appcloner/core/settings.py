@@ -26,12 +26,28 @@ _DEFAULTS = {
     "notifications": True,   # notificaciones nativas de Windows
     "first_run_done": False, # ya se mostro el asistente de bienvenida
     "context_menu": False,   # entrada 'Clonar con AppCloner' en el Explorador
+    # --- AppCloner Plus (ver core/license.py). Nada de lo de arriba depende de esto.
+    "plus_trial_started": "",       # dia (UTC) en que empezo la prueba de 14 dias
+    "plus_trial_over_seen": False,  # ya se aviso de que la prueba termino
+    "autobackup_enabled": False,    # copias automaticas de las sesiones
+    "autobackup_dir": "",           # vacio = la carpeta Backups de los datos de AppCloner
+    "autobackup_when": "DAILY",     # DAILY | WEEKLY
+    "autobackup_time": "13:00",     # HH:MM, 24 h
+    "autobackup_keep": 5,           # copias que se conservan de cada clon
+    "autobackup_anchor": "",        # dia en que se fijo el horario (inicio de la tarea)
+    "hotkeys": [],                  # [{"combo": "Ctrl+Alt+1", "action": "clone:<id>"}]
+    "layout_mode": "grid",          # grid | columns | rows
+    "layout_monitor": 0,            # monitor donde se organizan las ventanas
+    "layout_profiles": False,       # organizar tambien al abrir un perfil de arranque
 }
 
 
 class Settings:
     def __init__(self) -> None:
-        self.data = dict(_DEFAULTS)
+        # Copia tambien las listas: con `dict(_DEFAULTS)` a secas, la lista vacia
+        # de `hotkeys` seria LA MISMA en todas las instancias y en los valores por
+        # defecto, y anadirle algo en una cambiaria las demas.
+        self.data = {k: (list(v) if isinstance(v, list) else v) for k, v in _DEFAULTS.items()}
         self.load()
 
     def _file(self):

@@ -127,6 +127,17 @@ into Program Files, it does not touch itself and tells you how to update instead
   **Ctrl+A select all**, Ctrl+F search, F5 refresh, Ctrl+Q close all,
   Ctrl+, preferences, Del delete selection.
 
+**AppCloner Plus** (optional one-time supporter license)
+- **Automatic backups** of every clone's session, daily or weekly, keeping the
+  last few. An open clone is skipped instead of being copied half-written, and
+  every backup restores with the free *Restore a clone backup*.
+- **Global hotkeys**: one key combination per clone or launch profile opens it,
+  or brings it to the front, from any program.
+- **Arrange windows**: tile the windows of the open clones in a grid, columns or
+  rows, with one click or when a launch profile opens.
+- Try it for 14 days from the sidebar, with no card and no account. Details on
+  the [AppCloner Plus page](https://eazyhood.github.io/AppCloner/plus.html).
+
 See the [per-app compatibility table](docs/COMPATIBILITY.md).
 
 ## How isolation works
@@ -168,10 +179,13 @@ Compatibility reports, app recipes and translations are welcome — see
 
 ## Support
 
-AppCloner is free to use. If it helps you, consider a star on GitHub or a
-donation via **[Ko-fi](https://ko-fi.com/eazyhood)** (or
-[GitHub Sponsors](https://github.com/sponsors/EazyHood)). There are no paywalls
-or locked features — everything above is free.
+AppCloner is free to use, with no clone limits and no reminders. Everything it
+did up to version 4.2 stays free.
+
+**AppCloner Plus** is the way to pay for the work: a one-time license that adds
+the three extras listed above. A star on GitHub helps too, and donations via
+**[Ko-fi](https://ko-fi.com/eazyhood)** or
+[GitHub Sponsors](https://github.com/sponsors/EazyHood) are still open.
 
 ## Star history
 

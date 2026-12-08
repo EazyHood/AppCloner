@@ -1,5 +1,106 @@
 # Changelog
 
+## v4.3.0 — AppCloner Plus
+
+AppCloner stays free: everything it did in 4.2 is still there, with no limits
+and no reminders. This version adds an optional, one-time **supporter
+license**, AppCloner Plus, that pays for the work on the app and unlocks three
+new features. It can be tried for 14 days from the sidebar, with no card and no
+account.
+
+### Automatic backups
+- Saves the session of every clone on a schedule, daily or weekly at a set
+  time, and keeps the last 3 to 30 of each.
+- **Nothing goes to the cloud unless you choose it.** By default the backups go
+  to a local folder inside AppCloner's data, not to Documents (which OneDrive
+  syncs on Windows 11). You can pick any folder; if OneDrive, Dropbox or Google
+  Drive syncs it, the dialog says so, because a backup holds signed-in sessions.
+- **A clone that is open is skipped, not copied half-written** (its SQLite
+  databases would be mid-write), and is tried again on the next run. The check
+  asks whether THAT profile is in use, through its lock file, not whether the
+  app is running somewhere else.
+- A clone that is always open at that hour would never be backed up, so the
+  dialog shows the date of its last good backup, and the scheduled task sends a
+  Windows notification once it has gone a week without one (at most once a
+  week).
+- Same `.acbackup` format as the manual backup, so every copy restores with the
+  free *Restore a clone backup*. Guest clones are not copied (their session is
+  wiped on close by design), and neither are EFS-encrypted ones: reading them
+  decrypts them, and the zip would sit in plain text next to a folder its owner
+  encrypted on purpose.
+- Only the session travels: no cache, no single-instance locks and no junctions
+  to the app's install folder, the same selection as duplicating a clone.
+- Each backup is written to a `.part` file and renamed at the end, so a run cut
+  off by a power failure leaves no file that looks like a good backup. Rotation
+  only deletes files with the names it writes itself.
+- One run at a time, across the manager and the scheduled task. The lock is a
+  Windows file lock held for the whole run, so Windows releases it if the process
+  dies: no stale lock can stop the backups for good.
+- Runs from a Windows scheduled task registered from XML, because the
+  `schtasks` flags cannot ask for what a laptop needs: **run on battery** and
+  **catch up when the PC was off** at the scheduled time. The task never writes
+  `clones.json`, which the open manager rewrites whole.
+- Saving the schedule registers the task in the background: `schtasks` can
+  take seconds, and the window no longer freezes while it does.
+- New command: `appcloner --backup-all`.
+
+### Global hotkeys
+- One key combination per clone or launch profile: it brings the clone to the
+  front if it is open, and opens it if not. Arranging the windows and showing
+  AppCloner can have one too.
+- At least **two modifier keys** are required (Ctrl+Alt+Shift+1, not Ctrl+C). A
+  global hotkey stops reaching every other program, and with one modifier it
+  could take over an everyday shortcut. Two are not a guarantee (browsers use
+  Ctrl+Shift+T), so the dialog suggests combinations that programs rarely use
+  and says to avoid any you use elsewhere.
+- **Ctrl+Alt alone is refused with letters and digits.** Windows reads AltGr as
+  Ctrl+Alt, so Ctrl+Alt+2 would stop Spanish and Portuguese keyboards from typing
+  @ anywhere on the PC. With Shift or Win added, or with an F key, it is fine.
+- When another program already owns a combination, Windows refuses it and the
+  dialog says so, instead of saving a hotkey that never fires.
+
+### Arrange windows
+- Tiles the windows of the open clones in a grid, columns or rows, inside the
+  monitor's work area (not under the taskbar), on the monitor you choose. It can
+  run by itself when a launch profile opens, once the windows actually exist.
+- Windows are moved without being activated, so arranging them does not take
+  the keyboard away from what you are typing in. The invisible border Windows
+  10/11 puts around each window is compensated, so tiles meet without a 14 px
+  gap.
+
+### The license only talks to the store when you ask it to
+- A **signed key** (`ACP1.…`) is verified on the PC with Ed25519 (RFC 8032,
+  implemented in pure Python and tested against the RFC vectors and a reference
+  library): no network, no expiry, nothing to install.
+- A **key from the store** is checked against the store's public endpoint only
+  when *Activate* is pressed, and when the license is removed from a PC, which
+  frees its activation. The app sends the key, its version and the PC's name;
+  it does not contact the store at startup or on a timer. The store's answer
+  includes the buyer's email and billing address; none of it is stored.
+- With a Polar key, *Remove the license from this PC* frees the activation for
+  a new PC; if the store cannot be reached, the app says so and points to the
+  customer portal. Gumroad cannot give an activation back, and the app says
+  that too instead of pretending.
+- Activating and removing a store key wait in the background, with the button
+  saying so: a slow network never freezes the window. If another program (an
+  antivirus scan, for one) holds the license file, the app retries for a moment
+  and then says so, instead of reporting the license as removed while it is
+  still there.
+- The 14-day trial counts days on the local calendar, so it ends at midnight
+  where you are, not in the evening.
+- It is a way to support the project, not copy protection: the source is public.
+
+### The Plus windows fit any interface scale
+- They grow with the interface scale in Preferences and never get taller than
+  the work area of their monitor: the middle scrolls and the buttons stay in
+  view. Before, at 125 % the Save, Close and Add buttons ended up outside the
+  window.
+
+### Releasing
+- The release workflow refuses to publish while `plus_config` has no store
+  configured. A version that offers a 14-day trial with nowhere to buy
+  afterwards should not exist.
+
 ## v4.2.0 — it updates itself, and it runs without the .exe
 
 ### Automatic updates

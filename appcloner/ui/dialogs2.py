@@ -456,6 +456,11 @@ class HelpDialog(ModalBase):
             (tr("¿Que pasa cuando la app se actualiza?"),
              tr("AppCloner reencuentra el .exe automaticamente (apps de Electron y de la "
                 "Store). Si aun asi no abre, usa 'Reubicar app'.")),
+            (tr("¿Que es AppCloner Plus?"),
+             tr("Una licencia de apoyo: un pago unico que sostiene el proyecto y abre "
+                "tres funciones nuevas (copias automaticas, atajos globales y "
+                "organizar ventanas). Se puede probar 14 dias sin dar ningun dato. "
+                "Todo lo demas es y seguira siendo gratis.")),
             (tr("¿Es seguro?"),
              tr("El aislamiento por carpeta es comodidad, no una barrera de seguridad. "
                 "Para separacion real usa Sandboxie o una cuenta de Windows aparte.")),
