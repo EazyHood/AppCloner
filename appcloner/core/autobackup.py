@@ -37,6 +37,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import zipfile
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
@@ -45,6 +46,11 @@ from xml.sax.saxutils import escape
 
 from . import duplicate as dup
 from . import logs, paths, syscmd, winproc
+
+if sys.platform == "win32":
+    import msvcrt
+else:                                     # pragma: no cover - la app es de Windows
+    msvcrt = None
 
 TASK_NAME = "AppCloner_AutoBackup"
 EXT = ".acbackup"
@@ -67,20 +73,29 @@ class Cancelled(Exception):
     pass
 
 
+def _norm(path) -> str:
+    return os.path.normcase(os.path.abspath(str(path)))
+
+
+def default_data_dir() -> Path:
+    """Donde guarda sus datos el `.exe` normal (`%LOCALAPPDATA%\\AppCloner`)."""
+    return Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "AppCloner"
+
+
 def task_name() -> str:
     """Nombre de la tarea programada de ESTE almacen de datos.
 
-    El `.exe` instalado usa el nombre fijo. Cualquier otra forma de ejecutar
-    AppCloner (desde el codigo fuente, o con `APPCLONER_DATA` apuntando a otra
-    carpeta, como hacen las pruebas) usa un nombre propio derivado de su carpeta
-    de datos. Sin esto, abrir el proyecto desde fuente y activar la copia
-    reescribiria la tarea del `.exe` de verdad para que lanzase `pythonw -m
-    appcloner` sobre OTROS clones; y una prueba que desactivase la copia borraria
-    la tarea real de quien la ejecuta.
+    Una tarea por carpeta de datos. Solo el `.exe` con su carpeta de siempre usa
+    el nombre fijo; cualquier otra combinacion (desde el codigo fuente, un `.exe`
+    en modo portatil con sus datos al lado, `APPCLONER_DATA`, las pruebas) usa un
+    nombre derivado de su carpeta. Sin esto, dos instalaciones se quitarian la
+    tarea la una a la otra, y una prueba podria borrar la tarea real de quien la
+    ejecuta.
     """
-    if getattr(sys, "frozen", False) and not os.environ.get("APPCLONER_DATA"):
+    data = paths.data_dir()
+    if getattr(sys, "frozen", False) and _norm(data) == _norm(default_data_dir()):
         return TASK_NAME
-    digest = hashlib.sha256(str(paths.data_dir()).lower().encode("utf-8")).hexdigest()[:8]
+    digest = hashlib.sha256(_norm(data).encode("utf-8")).hexdigest()[:8]
     return f"{TASK_NAME}_{digest}"
 
 
@@ -104,20 +119,37 @@ class Report:
 
 # ------------------------------------------------------------------ carpetas ---
 def default_dir() -> Path:
-    """Documentos\\AppCloner Backups (la carpeta Documentos REAL, que con OneDrive
-    no es `%USERPROFILE%\\Documents`)."""
-    docs = None
-    if sys.platform == "win32":
-        try:
-            import ctypes
-            from ctypes import wintypes
-            buf = ctypes.create_unicode_buffer(wintypes.MAX_PATH)
-            # CSIDL_PERSONAL = 5 («Mis documentos»).
-            if ctypes.windll.shell32.SHGetFolderPathW(None, 5, None, 0, buf) == 0 and buf.value:
-                docs = Path(buf.value)
-        except Exception:
-            docs = None
-    return (docs or Path.home() / "Documents") / "AppCloner Backups"
+    """Carpeta por defecto: `Backups` dentro de los datos de AppCloner.
+
+    No es Documentos a proposito. En Windows 11, OneDrive sincroniza Documentos
+    por defecto, y una copia lleva las sesiones abiertas de cada cuenta (cookies
+    y tokens): por defecto no se sube nada a la nube sin que la persona lo elija.
+    """
+    return paths.data_dir() / "Backups"
+
+
+_CLOUD_DIRS = (("dropbox", "Dropbox"), ("google drive", "Google Drive"),
+               ("my drive", "Google Drive"), ("icloud drive", "iCloud"),
+               ("icloudrive", "iCloud"), ("box", "Box"), ("mega", "MEGA"))
+
+
+def cloud_service(path) -> str:
+    """Servicio que sube a la nube lo que hay en `path` ("OneDrive", "Dropbox"…), o "".
+
+    Sirve para avisar: las copias llevan sesiones abiertas. OneDrive se reconoce
+    por sus variables de entorno (tambien cuando ha movido Documentos dentro de
+    su carpeta); los demas, por el nombre de una carpeta de la ruta.
+    """
+    target = _norm(path)
+    for var in ("OneDrive", "OneDriveConsumer", "OneDriveCommercial"):
+        base = os.environ.get(var)
+        if base and (target == _norm(base) or target.startswith(_norm(base) + os.sep)):
+            return "OneDrive"
+    parts = [p.lower() for p in Path(target).parts]
+    for folder, label in _CLOUD_DIRS:
+        if folder in parts:
+            return label
+    return ""
 
 
 def dest_dir(settings) -> Path:
@@ -246,26 +278,51 @@ def _lock_file() -> Path:
     return paths.data_dir() / "autobackup.lock"
 
 
+_RUN_LOCK = threading.Lock()              # una pasada a la vez dentro del proceso
+_lock_handle = None
+
+
 def _take_lock() -> bool:
-    lock = _lock_file()
-    try:
-        pid = int(lock.read_text(encoding="utf-8").strip() or "0")
-    except (OSError, ValueError):
-        pid = 0
-    if pid and pid != os.getpid() and winproc.pid_alive(pid):
+    """Una sola pasada a la vez: en este proceso y entre procesos.
+
+    - En el proceso, un `threading.Lock` (dos clics seguidos en «Copiar ahora»).
+    - Entre procesos (la tarea programada y el gestor), un bloqueo de Windows
+      sobre el primer byte de `autobackup.lock`, con el archivo abierto toda la
+      pasada. Lo suelta el sistema cuando el proceso muere, asi que no quedan
+      cerrojos huerfanos: un cerrojo hecho de un PID escrito en un archivo dejaba
+      las copias paradas para siempre en cuanto otro programa heredaba ese PID.
+    """
+    global _lock_handle
+    if not _RUN_LOCK.acquire(blocking=False):
         return False
+    if msvcrt is None:
+        return True
     try:
-        lock.write_text(str(os.getpid()), encoding="utf-8")
+        fh = open(_lock_file(), "a+b")
     except OSError:
-        pass                              # sin cerrojo se copia igual
+        return True                       # sin archivo de cerrojo se copia igual
+    try:
+        fh.seek(0)
+        msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+    except OSError:
+        fh.close()
+        _RUN_LOCK.release()
+        return False
+    _lock_handle = fh
     return True
 
 
 def _release_lock() -> None:
-    try:
-        _lock_file().unlink()
-    except OSError:
-        pass
+    global _lock_handle
+    fh, _lock_handle = _lock_handle, None
+    if fh is not None:
+        try:
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+        except OSError:
+            pass
+        fh.close()
+    _RUN_LOCK.release()
 
 
 def _now() -> datetime:
@@ -441,16 +498,40 @@ def _schtasks(args) -> subprocess.CompletedProcess:
                           text=True, timeout=30, creationflags=NO_WINDOW)
 
 
+def backup_command() -> tuple[str, str, str]:
+    """(programa, argumentos, carpeta) que ejecuta la tarea.
+
+    La carpeta de datos va en la orden: la tarea no hereda el entorno de quien la
+    registro, y sin ella una instalacion con datos en otro sitio copiaria (o
+    borraria la tarea de) otra.
+    """
+    exe, base, workdir = paths.self_launcher()
+    args = list(base) + ["--backup-all", "--data", str(paths.data_dir())]
+    return exe, subprocess.list2cmdline(args), workdir
+
+
+def _anchor_datetime(anchor) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(anchor or "")[:10])
+    except ValueError:
+        return None
+
+
 def schedule(when: str = "DAILY", hhmm: str = "13:00", task: str | None = None,
-             command: tuple | None = None) -> bool:
-    """Crea o reemplaza la tarea de la copia automatica. No necesita administrador."""
+             command: tuple | None = None, anchor: str | None = None) -> bool:
+    """Crea o reemplaza la tarea de la copia automatica. No necesita administrador.
+
+    `anchor` es el dia en que la persona fijo el horario. Con la copia semanal
+    importa: si la fecha de inicio fuera «hoy» en cada registro (y se registra en
+    cada arranque del gestor), quien abre AppCloner a diario correria el inicio
+    un dia cada vez y la copia semanal no llegaria nunca, o seria diaria.
+    """
     if sys.platform != "win32":
         return False
     task = task or task_name()
-    if command is None:
-        exe, base, workdir = paths.self_launcher()
-        command = (exe, subprocess.list2cmdline(list(base) + ["--backup-all"]), workdir)
-    xml = task_xml(command[0], command[1], command[2], when, hhmm)
+    command = command or backup_command()
+    xml = task_xml(command[0], command[1], command[2], when, hhmm,
+                   start=_anchor_datetime(anchor))
     fd, tmp = tempfile.mkstemp(prefix="appcloner_task_", suffix=".xml")
     try:
         with os.fdopen(fd, "w", encoding="utf-16") as fh:      # con BOM, como lo declara
@@ -493,7 +574,8 @@ def sync_schedule(settings, plus_active: bool) -> bool:
     """
     if plus_active and settings.get("autobackup_enabled"):
         return schedule(str(settings.get("autobackup_when") or "DAILY"),
-                        clean_time(settings.get("autobackup_time")))
+                        clean_time(settings.get("autobackup_time")),
+                        anchor=settings.get("autobackup_anchor"))
     if is_scheduled():
         unschedule()
     return False

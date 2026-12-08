@@ -30,10 +30,11 @@ _DEFAULTS = {
     "plus_trial_started": "",       # dia (UTC) en que empezo la prueba de 14 dias
     "plus_trial_over_seen": False,  # ya se aviso de que la prueba termino
     "autobackup_enabled": False,    # copias automaticas de las sesiones
-    "autobackup_dir": "",           # vacio = Documentos\AppCloner Backups
+    "autobackup_dir": "",           # vacio = la carpeta Backups de los datos de AppCloner
     "autobackup_when": "DAILY",     # DAILY | WEEKLY
     "autobackup_time": "13:00",     # HH:MM, 24 h
     "autobackup_keep": 5,           # copias que se conservan de cada clon
+    "autobackup_anchor": "",        # dia en que se fijo el horario (inicio de la tarea)
     "hotkeys": [],                  # [{"combo": "Ctrl+Alt+1", "action": "clone:<id>"}]
     "layout_mode": "grid",          # grid | columns | rows
     "layout_monitor": 0,            # monitor donde se organizan las ventanas

@@ -10,7 +10,11 @@ account.
 
 ### Automatic backups
 - Saves the session of every clone on a schedule, daily or weekly at a set
-  time, and keeps the last 3 to 30 of each, in any folder.
+  time, and keeps the last 3 to 30 of each.
+- **Nothing goes to the cloud unless you choose it.** By default the backups go
+  to a local folder inside AppCloner's data, not to Documents (which OneDrive
+  syncs on Windows 11). You can pick any folder; if OneDrive, Dropbox or Google
+  Drive syncs it, the dialog says so, because a backup holds signed-in sessions.
 - **A clone that is open is skipped, not copied half-written** (its SQLite
   databases would be mid-write), and is picked up on the next run. The check
   asks whether THAT profile is in use, through its lock file, not whether the
@@ -25,6 +29,9 @@ account.
 - Each backup is written to a `.part` file and renamed at the end, so a run cut
   off by a power failure leaves no file that looks like a good backup. Rotation
   only deletes files with the names it writes itself.
+- One run at a time, across the manager and the scheduled task. The lock is a
+  Windows file lock held for the whole run, so Windows releases it if the process
+  dies: no stale lock can stop the backups for good.
 - Runs from a Windows scheduled task registered from XML, because the
   `schtasks` flags cannot ask for what a laptop needs: **run on battery** and
   **catch up when the PC was off** at the scheduled time. The task never writes
@@ -35,9 +42,12 @@ account.
 - One key combination per clone or launch profile: it brings the clone to the
   front if it is open, and opens it if not. Arranging the windows and showing
   AppCloner can have one too.
-- At least **two modifier keys** are required (Ctrl+Alt+1, not Ctrl+C). A global
-  hotkey stops reaching every other program, and with one modifier it could take
-  over an everyday shortcut.
+- At least **two modifier keys** are required (Ctrl+Alt+Shift+1, not Ctrl+C). A
+  global hotkey stops reaching every other program, and with one modifier it
+  could take over an everyday shortcut.
+- **Ctrl+Alt alone is refused with letters and digits.** Windows reads AltGr as
+  Ctrl+Alt, so Ctrl+Alt+2 would stop Spanish and Portuguese keyboards from typing
+  @ anywhere on the PC. With Shift or Win added, or with an F key, it is fine.
 - When another program already owns a combination, Windows refuses it and the
   dialog says so, instead of saving a hotkey that never fires.
 

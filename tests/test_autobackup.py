@@ -239,21 +239,63 @@ def test_an_unusable_destination_is_reported(tmp_path, notepad, clock):
     assert rep.saved == [] and len(rep.errors) == 1 and rep.finished
 
 
-def test_two_runs_do_not_overlap(tmp_path, notepad, clock):
+def test_two_runs_in_the_same_process_do_not_overlap(tmp_path, notepad, clock):
+    # Dos clics seguidos en «Copiar ahora»: la segunda pasada no entra mientras
+    # la primera sigue (antes, el propio PID del cerrojo la dejaba pasar).
     c = make_clone(notepad, "Ocupado")
-    lock = ab._lock_file()
-    lock.write_text(str(os.getppid()), encoding="utf-8")     # otro proceso VIVO
+    assert ab._RUN_LOCK.acquire(blocking=False)
     try:
         rep = ab.run([c], tmp_path / "copias")
         assert rep.busy and rep.saved == []
-        assert lock.exists()                  # el cerrojo ajeno no se toca
-        # Un cerrojo de un proceso que ya murio no bloquea para siempre.
-        lock.write_text("999999999", encoding="utf-8")
-        rep = ab.run([c], tmp_path / "copias")
-        assert not rep.busy and len(rep.saved) == 1
-        assert not lock.exists()
     finally:
-        lock.unlink(missing_ok=True)
+        ab._RUN_LOCK.release()
+    rep = ab.run([c], tmp_path / "copias")
+    assert not rep.busy and len(rep.saved) == 1
+
+
+_HOLDER = r"""
+import msvcrt, sys
+fh = open(sys.argv[1], "a+b")
+fh.seek(0)
+msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+print("LOCKED", flush=True)
+sys.stdin.readline()
+"""
+
+
+def _hold_lock_in_another_process():
+    import subprocess
+    proc = subprocess.Popen([sys.executable, "-c", _HOLDER, str(ab._lock_file())],
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                            creationflags=0x08000000)
+    assert proc.stdout.readline().strip() == "LOCKED"
+    return proc
+
+
+def test_another_process_holding_the_lock_makes_the_run_wait(tmp_path, notepad, clock):
+    c = make_clone(notepad, "Otro proceso")
+    holder = _hold_lock_in_another_process()          # como la tarea programada a mitad
+    try:
+        rep = ab.run([c], tmp_path / "copias")
+        assert rep.busy and rep.saved == []
+    finally:
+        holder.stdin.write("\n")
+        holder.stdin.flush()
+        holder.wait(timeout=10)
+    assert len(ab.run([c], tmp_path / "copias").saved) == 1
+
+
+def test_a_lock_left_by_a_killed_process_does_not_block_forever(tmp_path, notepad, clock):
+    # Un gestor cerrado a mitad de copia, o una tarea que Windows mata: el
+    # sistema suelta el bloqueo al morir el proceso. Con un PID escrito en un
+    # archivo, otro programa que heredase ese PID dejaba las copias paradas.
+    c = make_clone(notepad, "Huerfano")
+    holder = _hold_lock_in_another_process()
+    holder.kill()
+    holder.wait(timeout=10)
+    assert ab._lock_file().exists()                    # el archivo se queda; el bloqueo no
+    rep = ab.run([c], tmp_path / "copias")
+    assert not rep.busy and len(rep.saved) == 1
 
 
 # ------------------------------------------------------- la pasada con ajustes ---
@@ -278,7 +320,8 @@ def test_run_from_settings_saves_the_report_and_never_writes_clones_json(tmp_pat
 
 def test_settings_fall_back_to_sane_values(tmp_path, monkeypatch):
     assert ab.dest_dir(FakeSettings(autobackup_dir="  ")) == ab.default_dir()
-    assert ab.default_dir().name == "AppCloner Backups"
+    # Por defecto, una carpeta local de AppCloner: nada se sube a la nube sin elegirlo.
+    assert ab.default_dir() == paths.data_dir() / "Backups"
     assert ab.clean_time("7:5") == "13:00" and ab.clean_time("25:00") == "13:00"
     assert ab.clean_time(None) == "13:00" and ab.clean_time(" 07:05 ") == "07:05"
     assert ab.clean_time("23:59") == "23:59"
@@ -337,8 +380,8 @@ def test_sync_schedule_follows_settings_and_plus_state(monkeypatch):
     calls = []
     state = {"scheduled": False}
 
-    def fake_schedule(when, hhmm):
-        calls.append(("schedule", when, hhmm))
+    def fake_schedule(when, hhmm, anchor=None):
+        calls.append(("schedule", when, hhmm, anchor))
         state["scheduled"] = True
         return True
 
@@ -350,9 +393,11 @@ def test_sync_schedule_follows_settings_and_plus_state(monkeypatch):
     monkeypatch.setattr(ab, "unschedule", fake_unschedule)
     monkeypatch.setattr(ab, "is_scheduled", lambda: state["scheduled"])
 
-    on = FakeSettings(autobackup_enabled=True, autobackup_when="WEEKLY", autobackup_time="7:00")
+    on = FakeSettings(autobackup_enabled=True, autobackup_when="WEEKLY", autobackup_time="7:00",
+                      autobackup_anchor="2026-12-02")
     assert ab.sync_schedule(on, plus_active=True) is True
-    assert calls[-1] == ("schedule", "WEEKLY", "13:00")       # hora invalida -> por defecto
+    # Hora invalida -> por defecto; y el ancla guardada, no «hoy».
+    assert calls[-1] == ("schedule", "WEEKLY", "13:00", "2026-12-02")
     # Se acabo la prueba de Plus: la tarea desaparece, los ajustes se quedan.
     assert ab.sync_schedule(on, plus_active=False) is False
     assert calls[-1] == ("unschedule",) and on.get("autobackup_enabled") is True
@@ -362,15 +407,59 @@ def test_sync_schedule_follows_settings_and_plus_state(monkeypatch):
     assert calls == []
 
 
-def test_only_the_installed_exe_uses_the_fixed_task_name(monkeypatch):
+def test_only_the_installed_exe_with_its_usual_data_uses_the_fixed_task_name(monkeypatch, tmp_path):
     # Desde fuente o con otros datos (estas pruebas), la tarea lleva otro nombre:
     # nada de lo que se haga aqui puede tocar la tarea real del `.exe` instalado.
     assert ab.task_name() != ab.TASK_NAME
     assert ab.task_name().startswith(ab.TASK_NAME + "_") and ab.task_name() == ab.task_name()
     monkeypatch.setattr(sys, "frozen", True, raising=False)
-    assert ab.task_name() != ab.TASK_NAME            # congelado pero con APPCLONER_DATA
-    monkeypatch.delenv("APPCLONER_DATA")
+    assert ab.task_name() != ab.TASK_NAME            # congelado, con datos en otro sitio
+    monkeypatch.setattr(ab.paths, "data_dir", lambda: ab.default_data_dir())
     assert ab.task_name() == ab.TASK_NAME            # el `.exe` normal
+    # Un `.exe` portatil (datos junto al `.exe`) no pisa la tarea del instalado.
+    monkeypatch.setattr(ab.paths, "data_dir", lambda: tmp_path / "portable" / "data")
+    assert ab.task_name() != ab.TASK_NAME
+
+
+def test_the_task_command_carries_its_data_folder():
+    exe, args, workdir = ab.backup_command()
+    assert args.startswith(("-m appcloner --backup-all", "--backup-all"))
+    assert "--data" in args and str(paths.data_dir()) in args.replace('"', "")
+
+
+def test_schedule_keeps_the_weekly_anchor_instead_of_today(monkeypatch):
+    seen = {}
+
+    class Done:
+        returncode = 0
+        stdout = ""
+
+    def fake_schtasks(args):
+        xml_path = args[args.index("/XML") + 1]
+        seen["xml"] = open(xml_path, encoding="utf-16").read()
+        return Done()
+    monkeypatch.setattr(ab, "_schtasks", fake_schtasks)
+    assert ab.schedule("WEEKLY", "07:30", anchor="2026-11-30")
+    assert "<StartBoundary>2026-11-30T07:30:00</StartBoundary>" in seen["xml"]
+    assert "<DaysInterval>7</DaysInterval>" in seen["xml"]
+    assert "--backup-all" in seen["xml"] and "--data" in seen["xml"]
+    # Sin ancla (o con una rota) se usa el dia de hoy.
+    assert ab.schedule("DAILY", "07:30", anchor="ayer")
+    assert datetime.now().strftime("%Y-%m-%d") + "T07:30:00" in seen["xml"]
+
+
+def test_cloud_synced_folders_are_recognised(monkeypatch, tmp_path):
+    onedrive = tmp_path / "OneDrive - Personal"
+    monkeypatch.setenv("OneDrive", str(onedrive))
+    monkeypatch.delenv("OneDriveConsumer", raising=False)
+    monkeypatch.delenv("OneDriveCommercial", raising=False)
+    assert ab.cloud_service(onedrive / "Documents" / "AppCloner Backups") == "OneDrive"
+    assert ab.cloud_service(onedrive) == "OneDrive"
+    assert ab.cloud_service(tmp_path / "OneDrive - Personal (copia)") == ""   # no es su carpeta
+    assert ab.cloud_service(tmp_path / "Dropbox" / "copias") == "Dropbox"
+    assert ab.cloud_service(tmp_path / "Google Drive" / "x") == "Google Drive"
+    assert ab.cloud_service(tmp_path / "copias") == ""
+    assert ab.cloud_service(ab.default_dir()) == ""
 
 
 def test_default_task_calls_never_name_the_real_task(monkeypatch):
@@ -388,6 +477,33 @@ def test_default_task_calls_never_name_the_real_task(monkeypatch):
 
 
 # ------------------------------------------------------- la orden --backup-all ---
+def test_backup_all_command_does_nothing_if_its_data_folder_is_gone(monkeypatch, tmp_path):
+    from appcloner import __main__ as cli
+
+    monkeypatch.setattr(ab, "run_from_settings", lambda s: pytest.fail("no debe copiar"))
+    monkeypatch.setattr(ab, "unschedule", lambda: pytest.fail("no debe tocar la tarea"))
+    monkeypatch.setattr(sys, "argv", ["appcloner", "--backup-all", "--data",
+                                      str(tmp_path / "disco-desconectado")])
+    assert cli.main() == 8
+
+
+def test_backup_all_command_uses_the_data_folder_it_was_given(monkeypatch, tmp_path):
+    from appcloner import __main__ as cli
+    from appcloner.core import license as lic
+    from appcloner.core.settings import Settings
+
+    monkeypatch.setenv("APPCLONER_DATA", os.environ.get("APPCLONER_DATA", ""))   # se restaura
+    s = Settings()
+    monkeypatch.setitem(s.data, "plus_trial_started", lic._today().isoformat())
+    monkeypatch.setattr("appcloner.core.settings.Settings", lambda: s)
+    monkeypatch.setattr(ab, "run_from_settings", lambda settings: ab.Report())
+    target = tmp_path / "otros-datos"
+    target.mkdir()
+    monkeypatch.setattr(sys, "argv", ["appcloner", "--backup-all", "--data", str(target)])
+    assert cli.main() == 0
+    assert os.environ["APPCLONER_DATA"] == str(target)
+
+
 def test_backup_all_command_stands_down_without_plus(monkeypatch):
     from appcloner import __main__ as cli
     from appcloner.core import license as lic

@@ -199,8 +199,8 @@ def _typed_user32():
         for name in ("IsWindow", "IsIconic", "IsZoomed", "SetForegroundWindow"):
             getattr(u, name).argtypes = [wintypes.HWND]
             getattr(u, name).restype = wintypes.BOOL
-        u.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
-        u.ShowWindow.restype = wintypes.BOOL
+        u.ShowWindowAsync.argtypes = [wintypes.HWND, ctypes.c_int]
+        u.ShowWindowAsync.restype = wintypes.BOOL
         u.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
         u.GetWindowRect.restype = wintypes.BOOL
         u.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
@@ -257,6 +257,12 @@ def place_window(hwnd, x: int, y: int, w: int, h: int) -> bool:
     Una ventana maximizada o minimizada ignora la posicion que se le pida: antes
     se restaura (sin darle el foco, o cada ventana colocada le quitaria el
     teclado a lo que la persona este usando).
+
+    Todo va en asincrono (`ShowWindowAsync`, `SWP_ASYNCWINDOWPOS`): la ventana
+    es de otro proceso, y si ese proceso esta colgado una llamada sincrona
+    congelaria AppCloner esperandolo. Quien llama hace una segunda pasada poco
+    despues (ver `App.tile_now`): una ventana que cambia de monitor con otra
+    escala se redimensiona sola al recibir `WM_DPICHANGED` y deshace la primera.
     """
     if sys.platform != "win32" or not hwnd:
         return False
@@ -266,7 +272,7 @@ def place_window(hwnd, x: int, y: int, w: int, h: int) -> bool:
     if not u.IsWindow(hwnd):
         return False
     if u.IsIconic(hwnd) or u.IsZoomed(hwnd):
-        u.ShowWindow(hwnd, 4)                         # SW_SHOWNOACTIVATE
+        u.ShowWindowAsync(hwnd, 4)                    # SW_SHOWNOACTIVATE
     left = top = right = bottom = 0
     outer = wintypes.RECT()
     if u.GetWindowRect(hwnd, ctypes.byref(outer)):
@@ -283,9 +289,9 @@ def place_window(hwnd, x: int, y: int, w: int, h: int) -> bool:
                     (vis.left, vis.top, vis.right, vis.bottom))
         except (OSError, AttributeError):
             pass
-    # 0x0004 SWP_NOZORDER | 0x0010 SWP_NOACTIVATE
+    # 0x0004 SWP_NOZORDER | 0x0010 SWP_NOACTIVATE | 0x4000 SWP_ASYNCWINDOWPOS
     return bool(u.SetWindowPos(hwnd, None, int(x) - left, int(y) - top,
-                               int(w) + left + right, int(h) + top + bottom, 0x0014))
+                               int(w) + left + right, int(h) + top + bottom, 0x4014))
 
 
 def focus_window(hwnd) -> bool:
@@ -296,5 +302,5 @@ def focus_window(hwnd) -> bool:
     if not u.IsWindow(hwnd):
         return False
     if u.IsIconic(hwnd):
-        u.ShowWindow(hwnd, 9)                         # SW_RESTORE
+        u.ShowWindowAsync(hwnd, 9)                    # SW_RESTORE, sin esperar a la app
     return bool(u.SetForegroundWindow(hwnd))

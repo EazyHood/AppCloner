@@ -147,13 +147,19 @@ def _update(apply_now: bool) -> int:
     return 0
 
 
-def _backup_all() -> int:
+def _backup_all(data: str | None = None) -> int:
     """Copia la sesion de todos los clones (AppCloner Plus).
 
     La llama la tarea programada de las copias automaticas, con o sin el gestor
     abierto. No escribe en `clones.json`: el gestor abierto lo reescribe entero y
-    dos escritores se pisarian.
+    dos escritores se pisarian. `data` es la carpeta de datos que puso quien
+    registro la tarea; si ya no existe (un disco desconectado), no se hace nada.
     """
+    import os
+    if data:
+        if not os.path.isdir(data):
+            return 8
+        os.environ["APPCLONER_DATA"] = data   # antes de que nadie pregunte por los datos
     from .core import autobackup, i18n, winextra
     from .core import license as lic
     from .core.i18n import tr
@@ -193,7 +199,8 @@ _USAGE = """AppCloner {version} - clona apps de Windows con sesiones independien
   appcloner --list              lista los clones y su metodo de aislamiento
   appcloner --update            busca, descarga y verifica la version nueva
   appcloner --update --now      y la instala al terminar este proceso
-  appcloner --backup-all        copia la sesion de todos los clones (AppCloner Plus)
+  appcloner --backup-all [--data CARPETA]
+                                copia la sesion de todos los clones (AppCloner Plus)
   appcloner --version           muestra la version
   appcloner --help              muestra esta ayuda
 """
@@ -220,7 +227,9 @@ def main() -> int:
     if argv and argv[0] == "--update":
         return _update("--now" in argv[1:])
     if argv and argv[0] == "--backup-all":
-        return _backup_all()
+        rest = argv[1:]
+        data = rest[rest.index("--data") + 1] if "--data" in rest[:-1] else None
+        return _backup_all(data)
     if argv and argv[0] in ("--launch", "-l") and len(argv) >= 2:
         return _launch(argv[1])
     if argv and argv[0] == "--profile" and len(argv) >= 2:

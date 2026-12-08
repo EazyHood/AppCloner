@@ -7,6 +7,7 @@ prueba, pegar la clave, verla aceptada o rechazada con un motivo que se entiende
 y que cada dialogo guarda exactamente lo que ensena.
 """
 import os
+from datetime import date
 
 import pytest
 
@@ -268,6 +269,21 @@ def test_autobackup_dialog_saves_what_it_shows(root, fresh, tmp_path, monkeypatc
     assert app.settings.get("autobackup_when") == "WEEKLY"
     assert synced == [(True, True)] and alerts == []
     assert ("toast", "Copias automaticas activadas") in app.calls
+    # El ciclo semanal empieza el dia en que se fija el horario.
+    assert app.settings.get("autobackup_anchor") == date.today().isoformat()
+
+
+def test_autobackup_dialog_warns_when_the_folder_goes_to_the_cloud(root, fresh, tmp_path,
+                                                                   monkeypatch):
+    from appcloner.ui import plus
+
+    monkeypatch.setenv("OneDrive", str(tmp_path / "OneDrive"))
+    app = FakeApp(Manager(), plus_trial_started=lic._today().isoformat())
+    dlg = build(plus.AutoBackupDialog, root, app)
+    assert dlg._check_cloud() == "" and dlg.cloud.cget("text") == ""   # por defecto, local
+    dlg.folder.insert(0, str(tmp_path / "OneDrive" / "Documents" / "copias"))
+    assert dlg._check_cloud() == "OneDrive"
+    assert "OneDrive" in dlg.cloud.cget("text") and "sesiones" in dlg.cloud.cget("text")
 
 
 def test_autobackup_dialog_says_when_windows_refused_the_task(root, fresh, monkeypatch):
@@ -341,12 +357,12 @@ def test_hotkeys_dialog_adds_validates_and_removes(root, fresh, notepad):
     app = FakeApp(m, plus_trial_started=lic._today().isoformat())
     dlg = build(HotkeysDialog, root, app, "clone:" + b.id)
     assert dlg._targets[dlg.target.get()] == "clone:" + b.id    # viene del menu del clon
-    assert dlg.combo() == "Ctrl+Alt+1"                           # primera libre, ya puesta
+    assert dlg.combo() == "Ctrl+Alt+Shift+1"                     # primera libre, ya puesta
 
     dlg._add()
-    assert app.settings.get("hotkeys") == [{"combo": "Ctrl+Alt+1", "action": "clone:" + b.id}]
+    assert app.settings.get("hotkeys") == [{"combo": "Ctrl+Alt+Shift+1", "action": "clone:" + b.id}]
     assert app.calls[-1] == "hotkeys"                            # se registran al momento
-    assert dlg.combo() == "Ctrl+Alt+2"                           # y sugiere la siguiente
+    assert dlg.combo() == "Ctrl+Alt+Shift+2"                     # y sugiere la siguiente
     assert "Atajos dos" in texts(dlg.list)
 
     # Una sola tecla modificadora: se explica y no se guarda.
@@ -355,8 +371,13 @@ def test_hotkeys_dialog_adds_validates_and_removes(root, fresh, notepad):
     dlg._add()
     assert "al menos dos" in dlg.msg.cget("text")
     assert len(app.settings.get("hotkeys")) == 1
+    # Ctrl+Alt a secas con un numero es AltGr: se explica y no se guarda.
+    set_combo(dlg, {"Ctrl", "Alt"}, "2")
+    dlg._add()
+    assert "AltGr" in dlg.msg.cget("text")
+    assert len(app.settings.get("hotkeys")) == 1
     # La combinacion de otro atajo no se roba.
-    set_combo(dlg, {"Ctrl", "Alt"}, "1")
+    set_combo(dlg, {"Ctrl", "Alt", "Shift"}, "1")
     dlg._add()
     assert "ya la usa otro atajo" in dlg.msg.cget("text")
     assert len(app.settings.get("hotkeys")) == 1
@@ -369,7 +390,7 @@ def test_hotkeys_dialog_adds_validates_and_removes(root, fresh, notepad):
     set_combo(dlg, {"Alt", "Win"}, "T")
     dlg._add()
     saved = {x["action"]: x["combo"] for x in app.settings.get("hotkeys")}
-    assert saved == {"clone:" + b.id: "Ctrl+Alt+1", "profile:" + p.id: "Ctrl+Shift+F9",
+    assert saved == {"clone:" + b.id: "Ctrl+Alt+Shift+1", "profile:" + p.id: "Ctrl+Shift+F9",
                      "tile": "Alt+Win+T"}
 
     dlg._remove("clone:" + b.id)
@@ -384,7 +405,7 @@ def test_hotkeys_dialog_says_when_another_program_owns_the_combo(root, fresh, no
 
     m, a, b, p = _manager_with_two_clones(notepad)
     app = FakeApp(m, plus_trial_started=lic._today().isoformat())
-    app.refuse = {"Ctrl+Alt+1"}
+    app.refuse = {"Ctrl+Alt+Shift+1"}
     dlg = build(HotkeysDialog, root, app, "clone:" + a.id)
     dlg._add()
     assert "ya lo usa otro programa" in dlg.msg.cget("text")

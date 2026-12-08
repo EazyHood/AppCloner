@@ -770,6 +770,10 @@ class App(ctk.CTk):
                 pass
         self._update_counts()
         self._check_pending_preset()
+        # Si la prueba de Plus vence con la app abierta, los atajos se sueltan en
+        # ese momento: registrados, seguirian quitandoles teclas a las demas apps.
+        if self.hotkeys.running and not self.plus_active():
+            self.apply_hotkeys()
         self.after(1500, self._poll)
 
     def _check_pending_preset(self):
@@ -1834,6 +1838,7 @@ class App(ctk.CTk):
     def on_hotkey(self, binding):
         """Se pulso un atajo global (ya en el hilo de la interfaz)."""
         if not self.plus_active():
+            self.apply_hotkeys()           # sin Plus, se sueltan todos
             return
         action = str(binding.get("action") or "")
         if action == hotkeys.ACTION_SHOW:
@@ -1863,15 +1868,22 @@ class App(ctk.CTk):
             self.run_profile(prof)
 
     def tile_now(self, ids=None):
-        """Organiza en mosaico las ventanas de los clones abiertos (o de `ids`)."""
+        """Organiza en mosaico las ventanas de los clones abiertos (o de `ids`).
+
+        Hace dos pasadas: la segunda, medio segundo despues, recoloca las ventanas
+        que se redimensionaron solas al cambiar a un monitor con otra escala, y
+        mide bien el borde de las que estaban minimizadas en la primera.
+        """
         if not self.plus_active():
             return
         try:
             monitor = int(self.settings.get("layout_monitor") or 0)
         except (TypeError, ValueError):
             monitor = 0
-        placed, missing = self.manager.tile_windows(
-            monitor, str(self.settings.get("layout_mode") or "grid"), ids)
+        layout = str(self.settings.get("layout_mode") or "grid")
+        placed, missing = self.manager.tile_windows(monitor, layout, ids)
+        if placed:
+            self.after(450, lambda: self.manager.tile_windows(monitor, layout, ids))
         if not placed:
             self._toast(tr("No hay ventanas de clones abiertos que organizar"), theme.AMBER)
             return

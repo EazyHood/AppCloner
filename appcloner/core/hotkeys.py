@@ -1,7 +1,7 @@
 """Atajos de teclado globales (AppCloner Plus).
 
-Un atajo global funciona desde cualquier programa: `Ctrl+Alt+1` y el WhatsApp del
-trabajo pasa al frente, o se abre si estaba cerrado. Con cinco clones de la misma
+Un atajo global funciona desde cualquier programa: `Ctrl+Alt+Shift+1` y el
+WhatsApp del trabajo pasa al frente, o se abre si estaba cerrado. Con cinco clones de la misma
 app en la barra de tareas, todos con el mismo icono, es la manera de ir al que
 quieres sin adivinar cual es.
 
@@ -12,8 +12,12 @@ Como funciona en Windows, y lo que condiciona:
   desregistra: Tk tiene su bucle y no deja meter mensajes de Win32 en el.
 - Un atajo registrado deja de llegar a TODAS las demas apps. Registrar `Ctrl+C`
   dejaria el equipo sin copiar. De ahi la regla de dos modificadores como minimo
-  (`Ctrl+Alt+…`, `Ctrl+Shift+…`, `Win+Alt+…`): no se puede pisar por descuido un
-  atajo de uso diario.
+  (`Ctrl+Shift+…`, `Ctrl+Alt+Shift+…`): no se puede pisar por descuido un atajo
+  de uso diario.
+- **Ctrl+Alt a secas no vale con letras ni numeros.** Windows lee AltGr como
+  Ctrl+Alt: `Ctrl+Alt+2` dejaria sin «@» los teclados espanol y portugues, y
+  `Ctrl+Alt+Q` sin «@» el latinoamericano y el aleman, en todo el equipo. Con
+  Shift o Win anadidos, o con una tecla de funcion, no hay conflicto.
 - Si otra app ya tiene esa combinacion, `RegisterHotKey` falla. No es un error
   del programa: se devuelve la lista de las que no se pudieron registrar para
   decirselo a la persona.
@@ -48,9 +52,10 @@ _PREFIXES = ("clone:", "profile:")
 
 
 def parse(combo: str) -> tuple[int, int]:
-    """«Ctrl+Alt+1» -> (modificadores, tecla). Lanza ValueError con el motivo.
+    """«Ctrl+Alt+Shift+1» -> (modificadores, tecla). Lanza ValueError con el motivo.
 
-    Los motivos son codigos (`key`, `modifiers`, `format`) que la interfaz traduce.
+    Los motivos son codigos (`key`, `modifiers`, `altgr`, `format`) que la
+    interfaz traduce.
     """
     parts = [p.strip() for p in str(combo or "").split("+") if p.strip()]
     if not parts:
@@ -69,6 +74,8 @@ def parse(combo: str) -> tuple[int, int]:
         raise ValueError("key")
     if bin(mods).count("1") < 2:
         raise ValueError("modifiers")
+    if mods == MOD_CONTROL | MOD_ALT and not key.startswith("F"):
+        raise ValueError("altgr")                 # Ctrl+Alt = AltGr: taparia caracteres
     return mods, KEYS[key]
 
 
@@ -133,13 +140,14 @@ def without_action(bindings, action: str) -> list[dict]:
 
 
 def suggest(bindings) -> str:
-    """Primera combinacion libre de la serie Ctrl+Alt+1 … Ctrl+Alt+9, 0."""
+    """Primera combinacion libre: Ctrl+Alt+Shift+1 … 9, 0, y despues Ctrl+Alt+F1 … F12."""
     used = {b["combo"] for b in clean(bindings)}
-    for digit in "1234567890":
-        combo = f"Ctrl+Alt+{digit}"
+    candidates = [f"Ctrl+Alt+Shift+{d}" for d in "1234567890"]
+    candidates += [f"Ctrl+Alt+F{n}" for n in range(1, 13)]
+    for combo in candidates:
         if combo not in used:
             return combo
-    return "Ctrl+Alt+Shift+1"
+    return candidates[0]
 
 
 # ----------------------------------------------------------------- servicio ---

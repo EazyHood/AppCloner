@@ -20,12 +20,13 @@ from appcloner.core import hotkeys as hk
 
 # ------------------------------------------------------------- combinaciones ---
 def test_parse_and_format_are_inverse_and_canonical():
-    assert hk.parse("Ctrl+Alt+1") == (hk.MOD_CONTROL | hk.MOD_ALT, 0x31)
-    assert hk.normalize(" alt + CTRL+a ") == "Ctrl+Alt+A"
+    assert hk.parse("Ctrl+Alt+Shift+1") == (hk.MOD_CONTROL | hk.MOD_ALT | hk.MOD_SHIFT, 0x31)
+    assert hk.normalize(" alt + CTRL+shift+a ") == "Ctrl+Alt+Shift+A"
     assert hk.normalize("win+shift+f5") == "Shift+Win+F5"
     assert hk.normalize("control+windows+Z") == "Ctrl+Win+Z"
     assert hk.parse("Ctrl+Alt+Shift+F24")[1] == 0x87
-    for combo in ("Ctrl+Alt+0", "Ctrl+Shift+Q", "Alt+Shift+F12", "Ctrl+Alt+Shift+Win+M"):
+    for combo in ("Ctrl+Alt+Shift+0", "Ctrl+Shift+Q", "Alt+Shift+F12",
+                  "Ctrl+Alt+Shift+Win+M", "Ctrl+Alt+F5"):
         assert hk.fmt(*hk.parse(combo)) == combo
 
 
@@ -34,6 +35,9 @@ def test_parse_and_format_are_inverse_and_canonical():
     ("Alt+F4", "modifiers"),          # ni cerrar ventanas
     ("F5", "modifiers"),
     ("Shift+A", "modifiers"),         # seria no poder escribir una A mayuscula
+    ("Ctrl+Alt+2", "altgr"),          # AltGr+2 es «@» en los teclados espanol y portugues
+    ("ctrl+alt+q", "altgr"),          # AltGr+Q es «@» en el latinoamericano y el aleman
+    ("Ctrl+Alt+E", "altgr"),          # AltGr+E es «€»
     ("Ctrl+Alt", "key"),
     ("Ctrl+Alt+Enter", "key"),
     ("Ctrl+Alt+A+B", "format"),
@@ -47,45 +51,61 @@ def test_dangerous_or_malformed_combos_are_refused(combo, code):
     assert str(exc.value) == code
 
 
+def test_ctrl_alt_is_fine_with_shift_win_or_a_function_key():
+    # AltGr no produce caracteres con teclas de funcion, y Shift o Win anadidos
+    # ya no son AltGr a secas.
+    for combo in ("Ctrl+Alt+Shift+2", "Ctrl+Alt+Win+2", "Ctrl+Alt+F5", "Ctrl+Alt+F12"):
+        hk.parse(combo)
+
+
 def test_clean_drops_what_another_version_or_a_hand_could_have_written():
     raw = [
-        {"combo": "ctrl+alt+1", "action": "clone:abc"},
-        {"combo": "Ctrl+Alt+1", "action": "clone:otro"},      # combinacion repetida
-        {"combo": "Ctrl+C", "action": "clone:abc"},           # peligrosa
-        {"combo": "Ctrl+Alt+2", "action": "formatear:c"},     # accion que no existe
-        {"combo": "Ctrl+Alt+3", "action": "clone:"},          # sin destino
-        {"combo": "Ctrl+Alt+4", "action": "tile"},
+        {"combo": "ctrl+alt+shift+1", "action": "clone:abc"},
+        {"combo": "Ctrl+Alt+Shift+1", "action": "clone:otro"},  # combinacion repetida
+        {"combo": "Ctrl+C", "action": "clone:abc"},             # peligrosa
+        {"combo": "Ctrl+Alt+2", "action": "clone:def"},         # AltGr
+        {"combo": "Ctrl+Alt+Shift+2", "action": "formatear:c"},  # accion que no existe
+        {"combo": "Ctrl+Alt+Shift+3", "action": "clone:"},      # sin destino
+        {"combo": "Ctrl+Alt+Shift+4", "action": "tile"},
         "basura", None, 7,
     ]
-    assert hk.clean(raw) == [{"combo": "Ctrl+Alt+1", "action": "clone:abc"},
-                             {"combo": "Ctrl+Alt+4", "action": "tile"}]
+    assert hk.clean(raw) == [{"combo": "Ctrl+Alt+Shift+1", "action": "clone:abc"},
+                             {"combo": "Ctrl+Alt+Shift+4", "action": "tile"}]
     assert hk.clean(None) == [] and hk.clean("x") == [] and hk.clean({}) == []
 
 
 def test_one_hotkey_per_action_and_no_silent_stealing():
-    b = hk.with_binding([], "Ctrl+Alt+1", "clone:a")
-    b = hk.with_binding(b, "Ctrl+Alt+2", "clone:b")
+    b = hk.with_binding([], "Ctrl+Alt+Shift+1", "clone:a")
+    b = hk.with_binding(b, "Ctrl+Alt+Shift+2", "clone:b")
     # Otra combinacion para el mismo clon sustituye a la anterior.
-    b = hk.with_binding(b, "ctrl+alt+9", "clone:a")
-    assert b == [{"combo": "Ctrl+Alt+2", "action": "clone:b"},
-                 {"combo": "Ctrl+Alt+9", "action": "clone:a"}]
+    b = hk.with_binding(b, "ctrl+alt+shift+9", "clone:a")
+    assert b == [{"combo": "Ctrl+Alt+Shift+2", "action": "clone:b"},
+                 {"combo": "Ctrl+Alt+Shift+9", "action": "clone:a"}]
     # La combinacion de OTRO no se roba.
     with pytest.raises(ValueError) as exc:
-        hk.with_binding(b, "Ctrl+Alt+2", "clone:a")
+        hk.with_binding(b, "Ctrl+Alt+Shift+2", "clone:a")
     assert str(exc.value) == "duplicate"
     with pytest.raises(ValueError):
-        hk.with_binding(b, "Ctrl+Alt+5", "nada")
-    assert hk.without_action(b, "clone:b") == [{"combo": "Ctrl+Alt+9", "action": "clone:a"}]
+        hk.with_binding(b, "Ctrl+Alt+Shift+5", "nada")
+    with pytest.raises(ValueError) as exc:
+        hk.with_binding(b, "Ctrl+Alt+5", "clone:c")
+    assert str(exc.value) == "altgr"
+    assert hk.without_action(b, "clone:b") == [{"combo": "Ctrl+Alt+Shift+9", "action": "clone:a"}]
     # Reasignar la misma combinacion a la misma accion no duplica.
-    assert hk.with_binding(b, "Ctrl+Alt+9", "clone:a") == b
+    assert hk.with_binding(b, "Ctrl+Alt+Shift+9", "clone:a") == b
 
 
-def test_suggest_gives_the_next_free_number():
-    assert hk.suggest([]) == "Ctrl+Alt+1"
-    taken = [{"combo": f"Ctrl+Alt+{d}", "action": f"clone:{d}"} for d in "12"]
-    assert hk.suggest(taken) == "Ctrl+Alt+3"
-    full = [{"combo": f"Ctrl+Alt+{d}", "action": f"clone:{d}"} for d in "1234567890"]
-    assert hk.suggest(full) == "Ctrl+Alt+Shift+1"
+def test_suggest_gives_the_next_free_safe_combination():
+    assert hk.suggest([]) == "Ctrl+Alt+Shift+1"
+    taken = [{"combo": f"Ctrl+Alt+Shift+{d}", "action": f"clone:{d}"} for d in "12"]
+    assert hk.suggest(taken) == "Ctrl+Alt+Shift+3"
+    digits = [{"combo": f"Ctrl+Alt+Shift+{d}", "action": f"clone:{d}"} for d in "1234567890"]
+    assert hk.suggest(digits) == "Ctrl+Alt+F1"
+    # Todo lo sugerido se puede registrar: nada choca con AltGr.
+    for b in digits + [{"combo": "Ctrl+Alt+F1", "action": "show"}]:
+        hk.parse(b["combo"])
+    everything = digits + [{"combo": f"Ctrl+Alt+F{n}", "action": f"clone:f{n}"} for n in range(1, 13)]
+    assert hk.suggest(everything) == "Ctrl+Alt+Shift+1"
 
 
 # ------------------------------------------------- servicio con un Windows falso ---
@@ -119,21 +139,21 @@ class FakeApi:
 
 
 def test_service_dispatches_reports_conflicts_and_cleans_up():
-    api = FakeApi(taken={hk.parse("Ctrl+Alt+2")})
+    api = FakeApi(taken={hk.parse("Ctrl+Alt+Shift+2")})
     got = []
     svc = hk.HotkeyService(got.append, api=api)
-    failed = svc.start([{"combo": "Ctrl+Alt+1", "action": "clone:a"},
-                        {"combo": "Ctrl+Alt+2", "action": "clone:b"},
-                        {"combo": "Ctrl+Alt+3", "action": "tile"}])
-    assert failed == ["Ctrl+Alt+2"] and svc.running
+    failed = svc.start([{"combo": "Ctrl+Alt+Shift+1", "action": "clone:a"},
+                        {"combo": "Ctrl+Alt+Shift+2", "action": "clone:b"},
+                        {"combo": "Ctrl+Alt+Shift+3", "action": "tile"}])
+    assert failed == ["Ctrl+Alt+Shift+2"] and svc.running
     assert {b["action"] for b in svc.ids().values()} == {"clone:a", "tile"}
     api.inbox.put(1)
     api.inbox.put(3)
     api.inbox.put(2)                        # el que no se registro: se ignora
     api.inbox.put(99)                       # un id desconocido: se ignora
     svc.stop()
-    assert got == [{"combo": "Ctrl+Alt+1", "action": "clone:a"},
-                   {"combo": "Ctrl+Alt+3", "action": "tile"}]
+    assert got == [{"combo": "Ctrl+Alt+Shift+1", "action": "clone:a"},
+                   {"combo": "Ctrl+Alt+Shift+3", "action": "tile"}]
     assert not svc.running and sorted(api.unregistered) == [1, 3]
 
 
@@ -146,7 +166,7 @@ def test_a_failing_handler_does_not_kill_the_service():
         if len(calls) == 1:
             raise RuntimeError("la interfaz ya no existe")
     svc = hk.HotkeyService(handler, api=api)
-    svc.start([{"combo": "Ctrl+Alt+1", "action": "show"}])
+    svc.start([{"combo": "Ctrl+Alt+Shift+1", "action": "show"}])
     api.inbox.put(1)
     api.inbox.put(1)
     svc.stop()
@@ -156,13 +176,14 @@ def test_a_failing_handler_does_not_kill_the_service():
 def test_restart_replaces_bindings_and_empty_list_starts_nothing():
     api = FakeApi()
     svc = hk.HotkeyService(lambda _b: None, api=api)
-    svc.start([{"combo": "Ctrl+Alt+1", "action": "show"}])
-    svc.start([{"combo": "Ctrl+Alt+7", "action": "tile"}])     # para el anterior primero
+    svc.start([{"combo": "Ctrl+Alt+Shift+1", "action": "show"}])
+    svc.start([{"combo": "Ctrl+Alt+Shift+7", "action": "tile"}])     # para el anterior primero
     assert api.unregistered == [1]
-    assert [b["combo"] for b in svc.ids().values()] == ["Ctrl+Alt+7"]
+    assert [b["combo"] for b in svc.ids().values()] == ["Ctrl+Alt+Shift+7"]
     svc.stop()
     assert svc.start([]) == [] and not svc.running
     assert svc.start([{"combo": "Ctrl+C", "action": "show"}]) == []   # invalido: nada que registrar
+    assert svc.start([{"combo": "Ctrl+Alt+2", "action": "show"}]) == []  # AltGr: tampoco
     svc.stop()
     svc.stop()                              # parar dos veces no falla
 

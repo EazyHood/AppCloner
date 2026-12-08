@@ -119,11 +119,24 @@ def test_polar_unknown_key(polar):
 def test_polar_benefit_without_activations_falls_back_to_validate(polar):
     # Sin «Limit Activations», /activate responde 403 y la doc manda usar /validate.
     post = FakePost((403, {"error": "NotPermitted", "detail": "does not support activations"}),
-                    (200, polar_key()))
+                    (200, polar_key(limit_activations=None)))
     rec = online.activate(KEY, post)
     assert rec["kind"] == "polar" and rec["activation_id"] == ""
     assert post.calls[1][0].endswith("/license-keys/validate")
     assert "activation_id" not in post.calls[1][1]
+
+
+def test_polar_key_at_its_activation_limit_is_not_let_in_through_validate(polar):
+    # Polar devuelve el mismo 403 cuando la clave ya agoto sus activaciones, y
+    # su /validate sin activation_id la da por buena (su servidor solo mira las
+    # activaciones si se le pasa una). Aceptarla ahi seria activarla en equipos
+    # sin limite.
+    post = FakePost((403, {"error": "NotPermitted",
+                           "detail": "License key activation limit already reached"}),
+                    (200, polar_key(limit_activations=5)))
+    with pytest.raises(online.OnlineError) as exc:
+        online.activate(KEY, post)
+    assert exc.value.code == "refused"
 
 
 def test_polar_key_out_of_activations_or_revoked_is_refused(polar):
@@ -314,6 +327,15 @@ class _Handler(BaseHTTPRequestHandler):
             out, code = b"", 204
         elif self.path == "/html":
             out, code = b"<html>mantenimiento</html>", 200
+        elif self.path == "/corto":
+            # Promete 100 bytes, manda 5 y cierra: una respuesta cortada a medias.
+            self.send_response(200)
+            self.send_header("Content-Length", "100")
+            self.end_headers()
+            self.wfile.write(b'{"a":')
+            self.wfile.flush()
+            self.close_connection = True
+            return
         else:
             out, code = json.dumps({"error": "ResourceNotFound", "detail": "Not found"}).encode(), 404
         self.send_response(code)
@@ -349,6 +371,14 @@ def test_post_speaks_json_and_form_and_reads_error_bodies(server):
         404, {"error": "ResourceNotFound", "detail": "Not found"})
     assert online._post(server + "/nada", {}) == (204, None)
     assert online._post(server + "/html", {}) == (200, None)      # no es JSON
+
+
+def test_post_treats_an_answer_cut_off_halfway_as_a_network_failure(server):
+    # `IncompleteRead` no es un OSError: sin capturarlo, el hilo de activacion
+    # moria y el boton se quedaba en «Comprobando…».
+    with pytest.raises(online.OnlineError) as exc:
+        online._post(server + "/corto", {})
+    assert exc.value.code == "network"
 
 
 def test_post_reports_an_unreachable_store_as_network():

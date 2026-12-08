@@ -24,6 +24,7 @@ tienda, y contra el endpoint real de Polar con valores inventados (404
 """
 from __future__ import annotations
 
+import http.client
 import json
 import platform
 import urllib.error
@@ -86,7 +87,9 @@ def _post(url: str, payload: dict, form: bool = False, timeout: int = 15):
             raw = exc.read()
         except OSError:
             raw = b""
-    except (urllib.error.URLError, OSError, ValueError) as exc:
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as exc:
+        # `HTTPException` cubre una respuesta cortada a medias (IncompleteRead) o
+        # un servidor que no habla HTTP: tambien son «no se pudo hablar con la tienda».
         raise OnlineError("network", str(exc)) from exc
     try:
         body = json.loads(raw.decode("utf-8")) if raw else None
@@ -125,14 +128,19 @@ def _polar_activate(key: str, post) -> dict:
     if status == 404:
         raise OnlineError("not_found")
     if status == 403:
-        # Dos causas con el mismo codigo: el beneficio no usa activaciones (y
-        # entonces basta validar), o la clave ya no admite mas. Se distingue
-        # validando sin activacion: solo la primera responde 200.
+        # El mismo 403 tiene causas distintas: el beneficio no usa activaciones
+        # (y entonces basta con validar), o la clave esta revocada, caducada o ya
+        # agoto sus activaciones. Validar NO lo distingue: el servidor de Polar
+        # solo mira las activaciones si se le pasa un `activation_id`, asi que una
+        # clave agotada valida igual. Lo que lo distingue es `limit_activations`:
+        # solo se acepta sin activacion una clave que no tiene limite.
         payload = {"key": key, "organization_id": org}
         if cfg.POLAR_BENEFIT_ID:
             payload["benefit_id"] = cfg.POLAR_BENEFIT_ID
         s2, b2 = post(_POLAR_VALIDATE, payload)
         if s2 == 200 and b2 and b2.get("status") == "granted":
+            if b2.get("limit_activations"):
+                raise OnlineError("refused", "sin activaciones libres")
             return {"kind": "polar", "key": key, "activation_id": "",
                     "license_key_id": str(b2.get("id") or ""),
                     "display": str(b2.get("display_key") or mask(key))}

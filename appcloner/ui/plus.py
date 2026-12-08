@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import threading
+from datetime import date
 from tkinter import filedialog
 
 import customtkinter as ctk
@@ -249,6 +250,8 @@ class PlusDialog(ModalBase):
                 result = (tr("Clave activada. Gracias por apoyar AppCloner."), True)
             except lic.LicenseError as exc:
                 result = (error_text(exc.code), False)
+            except Exception:      # noqa: BLE001 - el boton no puede quedarse en «Comprobando…»
+                result = (error_text("server"), False)
             try:
                 self.after(0, lambda: self._activation_done(*result))
             except Exception:
@@ -343,9 +346,16 @@ class AutoBackupDialog(ModalBase):
         self.folder.pack(side="left", fill="x", expand=True)
         if self.s.get("autobackup_dir"):
             self.folder.insert(0, str(self.s.get("autobackup_dir")))
+        self.folder.bind("<KeyRelease>", lambda _e: self._check_cloud())
         ctk.CTkButton(row, text=tr("Examinar"), width=96, height=38, fg_color=theme.INPUT,
                       hover_color=theme.CARD_HOVER, text_color=theme.TEXT, border_width=1,
                       border_color=theme.INPUT_BORDER, command=self._browse).pack(side="left", padx=(8, 0))
+        # Una copia lleva las sesiones abiertas de cada cuenta. Si la carpeta la
+        # sube un servicio a la nube, se dice; no se prohibe.
+        self._folder_row = row
+        self.cloud = ctk.CTkLabel(self, text="", font=theme.font(11), text_color=theme.AMBER,
+                                  anchor="w", justify="left", wraplength=500)
+        self._check_cloud()
 
         three = ctk.CTkFrame(self, fg_color="transparent")
         three.pack(fill="x", padx=28)
@@ -401,6 +411,20 @@ class AutoBackupDialog(ModalBase):
         if path:
             self.folder.delete(0, "end")
             self.folder.insert(0, os.path.normpath(path))
+            self._check_cloud()
+
+    def _check_cloud(self) -> str:
+        """Avisa si la carpeta elegida la sincroniza OneDrive, Dropbox… Devuelve el servicio."""
+        folder = self.folder.get().strip() or str(autobackup.default_dir())
+        service = autobackup.cloud_service(folder)
+        self.cloud.configure(text=tr("{service} sube esta carpeta a la nube, y las copias llevan "
+                                     "tus sesiones abiertas.").format(service=service)
+                             if service else "")
+        if service:          # solo ocupa sitio cuando hay algo que decir
+            self.cloud.pack(fill="x", padx=28, pady=(0, 8), after=self._folder_row)
+        else:
+            self.cloud.pack_forget()
+        return service
 
     def values(self) -> dict | None:
         """Lo que hay en el dialogo, validado. None si la hora no vale."""
@@ -420,8 +444,15 @@ class AutoBackupDialog(ModalBase):
         vals = self.values()
         if vals is None:
             return False
+        before = {k: self.s.get(k) for k in ("autobackup_enabled", "autobackup_when",
+                                             "autobackup_time")}
         for k, v in vals.items():
             self.s.set(k, v)
+        after = {k: self.s.get(k) for k in before}
+        if vals["autobackup_enabled"] and (after != before or not self.s.get("autobackup_anchor")):
+            # El ciclo semanal empieza el dia en que se fija, y no se mueve
+            # aunque la tarea se vuelva a registrar en cada arranque.
+            self.s.set("autobackup_anchor", date.today().isoformat())
         scheduled = autobackup.sync_schedule(self.s, self.app.plus_active())
         if vals["autobackup_enabled"] and not scheduled:
             alert(self, tr("Aviso"), tr("No se pudo crear la tarea programada de Windows. "
@@ -483,6 +514,9 @@ def action_label(action: str, manager) -> str:
 def hotkey_error(code: str) -> str:
     return {"modifiers": tr("Marca al menos dos de Ctrl, Alt, Shift y Win: con una sola, "
                             "el atajo pisaria uno de uso diario."),
+            "altgr": tr("Ctrl+Alt con una letra o un numero es AltGr para Windows: taparia "
+                        "caracteres como @, € o { en todo el equipo. Marca tambien Shift o Win, "
+                        "o elige una tecla F."),
             "duplicate": tr("Esa combinacion ya la usa otro atajo de la lista."),
             "key": tr("Elige una tecla."),
             }.get(code, tr("Esa combinacion no vale."))
