@@ -58,7 +58,14 @@ from .dialogs2 import (
     WizardDialog,
 )
 from .duplicate import CopySessionDialog, DuplicateDialog, LazyProgress
-from .plus import AutoBackupDialog, HotkeysDialog, LayoutDialog, PlusDialog, days_text
+from .plus import (
+    AutoBackupDialog,
+    HotkeysDialog,
+    LayoutDialog,
+    PlusDialog,
+    days_text,
+    run_in_background,
+)
 from .tray import Tray
 
 GRID_W = 340
@@ -774,6 +781,9 @@ class App(ctk.CTk):
         # ese momento: registrados, seguirian quitandoles teclas a las demas apps.
         if self.hotkeys.running and not self.plus_active():
             self.apply_hotkeys()
+        # Y el boton de la barra dice los dias que quedan: con la app abierta de
+        # un dia para otro, o al vencer la prueba, tiene que cambiar solo.
+        self._refresh_plus_button()
         self.after(1500, self._poll)
 
     def _check_pending_preset(self):
@@ -1789,12 +1799,18 @@ class App(ctk.CTk):
         No reconstruye la ventana: esto se llama con el dialogo de Plus abierto, y
         `_rebuild` destruye todos los hijos de la raiz, el dialogo incluido.
         """
-        try:
-            self.plus_btn.configure(text=" " + self._plus_label())
-        except Exception:
-            pass
+        self._refresh_plus_button()
         self.apply_hotkeys()
         self._sync_autobackup_bg()
+
+    def _refresh_plus_button(self):
+        """Pone al dia el texto del boton de Plus, solo si cambio (no repinta en balde)."""
+        try:
+            text = " " + self._plus_label()
+            if self.plus_btn.cget("text") != text:
+                self.plus_btn.configure(text=text)
+        except Exception:
+            pass
 
     def _plus_startup(self):
         st = self.plus_status()
@@ -1816,9 +1832,28 @@ class App(ctk.CTk):
         """
         if not self.settings.get("autobackup_enabled"):
             return
-        active = self.plus_active()
-        threading.Thread(target=lambda: autobackup.sync_schedule(self.settings, active),
-                         daemon=True).start()
+        self.sync_autobackup()
+
+    def sync_autobackup(self, warn: bool = False):
+        """Deja la tarea programada como dicen los ajustes, en segundo plano.
+
+        `schtasks` puede tardar segundos (hasta 30 de espera maxima), y en el hilo
+        de la interfaz la ventana se quedaria en «No responde». Con `warn`, si la
+        copia esta activada y Windows no deja crear la tarea, se avisa aqui: el
+        dialogo que lo pidio puede haberse cerrado ya.
+        """
+        def work():
+            active = self.plus_active()
+            ok = autobackup.sync_schedule(self.settings, active)
+            return ok, active and bool(self.settings.get("autobackup_enabled"))
+
+        def done(result, _error):
+            ok, wanted = result if result else (False, bool(self.settings.get("autobackup_enabled")))
+            if warn and wanted and not ok:
+                alert(self, tr("Aviso"), tr("No se pudo crear la tarea programada de Windows. "
+                                            "La copia manual («Copiar ahora») sigue "
+                                            "funcionando."))
+        return run_in_background(self, work, done)
 
     def apply_hotkeys(self) -> list:
         """(Re)registra los atajos guardados. Devuelve los que Windows rechazo."""

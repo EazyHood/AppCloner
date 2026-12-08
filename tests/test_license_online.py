@@ -301,6 +301,30 @@ def test_a_refused_store_key_keeps_the_current_license(polar, no_license):
     assert lic.current().key == KEY
 
 
+def test_the_dialog_knows_beforehand_which_steps_talk_to_the_store(polar, no_license, monkeypatch):
+    """El dialogo decide con esto si la espera va en un hilo: lo que diga aqui
+    «sin red» se hace en el hilo de la interfaz, asi que no puede equivocarse."""
+    from appcloner.core import ed25519
+    seed = bytes(range(32))
+    monkeypatch.setattr(lic, "PUBLIC_KEYS", (ed25519.public_key(seed).hex(),))
+    signed = lic.build_token(seed, "Ana", "P-1")
+    assert lic.stored_kind() == ""
+    assert lic.activation_goes_online(KEY)                  # una clave de la tienda, siempre
+    assert not lic.activation_goes_online(signed)          # una firmada sola, nunca
+    lic.activate(KEY, FakePost((200, polar_activation())))
+    assert lic.stored_kind() == "polar"
+    # Una firmada encima de una de Polar libera por red la anterior: va al hilo.
+    assert lic.activation_goes_online(signed)
+    post = FakePost((204, None))
+    lic.activate(signed, post)
+    assert post.calls and post.calls[0][0].endswith("/deactivate")
+    assert lic.stored_kind() == "signed" and not lic.activation_goes_online(signed)
+    # La ficha se lee aunque ya no valga: quitarla tiene que avisar a la tienda igual.
+    lic._file().write_text(json.dumps({"kind": "polar"}), encoding="utf-8")
+    lic._forget_cache()
+    assert lic.current() is None and lic.stored_kind() == "polar"
+
+
 def test_remove_releases_the_activation_and_reports_when_it_could_not(polar, no_license):
     lic.activate(KEY, FakePost((200, polar_activation())))
     post = FakePost((204, None))

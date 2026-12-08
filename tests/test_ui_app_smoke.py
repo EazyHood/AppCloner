@@ -65,6 +65,43 @@ assert "14" in app.plus_btn.cget("text"), app.plus_btn.cget("text")
 assert app.plus_active() and app.hotkeys.running
 assert len(app.hotkeys.ids()) + len(app.hotkeys_failed) == 2
 
+# --- la tarea de las copias se registra en un hilo; si Windows la rechaza, se avisa ---
+import time
+from datetime import date, timedelta
+from appcloner.core import autobackup
+from appcloner.core.i18n import tr
+from appcloner.ui.plus import days_text
+
+def wait(cond, seconds=10.0):
+    deadline = time.monotonic() + seconds
+    while not cond() and time.monotonic() < deadline:
+        app.update()
+        time.sleep(0.02)
+    return cond()
+
+alerts, asked = [], []
+appmod.alert = lambda *a, **k: alerts.append(a[1:])
+autobackup.sync_schedule = lambda s, active: asked.append(active) or False
+app.settings.set("autobackup_enabled", True)
+app.sync_autobackup(warn=True)
+assert wait(lambda: alerts), "sin aviso de la tarea rechazada"
+assert asked == [True] and alerts[0][1] == tr(
+    "No se pudo crear la tarea programada de Windows. La copia manual («Copiar ahora») "
+    "sigue funcionando."), alerts
+# Desactivada, que no haya tarea es lo esperado: nada que avisar.
+app.settings.set("autobackup_enabled", False)
+app.sync_autobackup(warn=True).join(10)
+wait(lambda: False, seconds=0.6)                 # deja que el resultado llegue a la interfaz
+assert len(asked) == 2 and len(alerts) == 1, alerts
+
+# --- el boton de Plus cuenta los dias solo, con la app abierta de un dia para otro ---
+app.settings.set("plus_trial_started", (date.today() - timedelta(days=13)).isoformat())
+app._poll()
+assert app.plus_btn.cget("text").strip().endswith(days_text(1)), app.plus_btn.cget("text")
+app.settings.set("plus_trial_started", date.today().isoformat())
+app._poll()
+assert "14" in app.plus_btn.cget("text"), app.plus_btn.cget("text")
+
 # Atajos cuyo destino ya no existe, y organizar sin ventanas: avisan, no revientan.
 app.on_hotkey({"combo": "x", "action": "clone:no-existe"})
 app.on_hotkey({"combo": "x", "action": "profile:no-existe"})

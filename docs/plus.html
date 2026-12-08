@@ -53,6 +53,11 @@
   .buy:hover{background:var(--accent-hover);color:var(--on-accent)}
   .buy:focus-visible{outline-offset:4px}
   .actions p{margin:0;color:var(--muted);font-size:16px;max-width:36ch;line-height:1.45}
+  /* Until the store exists the button has nowhere to go: it is hidden and the
+     page says so. tools/plus_store.py sets data-checkout when the store opens. */
+  .actions .soon{color:var(--ink);font-weight:600;max-width:44ch}
+  .buy[data-checkout="pending"],.buy[data-checkout="pending"] ~ .try{display:none}
+  .buy:not([data-checkout="pending"]) ~ .soon{display:none}
   .promise{margin:26px 0 0;color:var(--muted);font-size:16px}
 
   /* The ledger: the free side is the big one because it IS the big one. */
@@ -147,7 +152,9 @@
         unlocks three extras: automatic backups, global hotkeys and window arranging.</p>
       <div class="actions">
         <a class="buy" href="#checkout-pending" data-checkout="pending">Get Plus for US$12</a>
-        <p>Or try it first: 14 days, inside the app, with no card and no account.</p>
+        <p class="soon" id="checkout-pending">The store opens together with AppCloner 4.3, and the
+          14-day trial comes with it.</p>
+        <p class="try">Or try it first: 14 days, inside the app, with no card and no account.</p>
       </div>
       <p class="promise">One payment. No subscription. The key does not expire.</p>
     </div>
@@ -157,15 +164,14 @@
         <h2 id="free-h">Free, as it has always been</h2>
         <p class="sub">Everything AppCloner did before version 4.3. No clone limits, no reminders.</p>
         <ul>
-          <li>Unlimited clones of any app, each with its own sign-in</li>
+          <li>Unlimited clones of any app, so work and personal sign-ins stay apart</li>
           <li>Duplicating a clone together with its session</li>
-          <li>Moving an account from one clone to another</li>
+          <li>Copying a clone's session into another clone</li>
           <li>Folder, Sandboxie and separate Windows account isolation</li>
           <li>Manual backup and restore of a clone</li>
           <li>Launch profiles and scheduled openings</li>
           <li>Desktop, Start menu and startup shortcuts</li>
           <li>PIN lock, EFS encryption and guest clones</li>
-          <li>Proxy and user agent per clone</li>
           <li>Automatic updates, six languages, light and dark themes</li>
         </ul>
       </section>
@@ -194,35 +200,38 @@
             or in any folder you pick. A backup holds your signed-in sessions, so the app
             tells you when OneDrive or Dropbox would upload that folder to the cloud.</li>
           <li>A clone that is open is skipped instead of being copied half-written, and is
-            picked up on the next run.</li>
+            tried again on the next run. If it is open every day at that hour, the app tells
+            you once it has gone a week without a backup.</li>
           <li>The files are the same <code>.acbackup</code> the free restore reads. If you
             stop using Plus, your backups are still yours.</li>
         </ul>
       </div>
       <div class="shot">
-        <img src="plus-backups.png" width="844" height="932" loading="lazy"
-             alt="The Automatic backups window: a folder, daily frequency at 13:00, five backups per clone, and the result of the last run.">
+        <img src="plus-backups.png" width="844" height="977" loading="lazy"
+             alt="The Automatic backups window: a folder, daily frequency at 13:00, five backups per clone, and the last run, where one clone was skipped because it was open, with the date of its last backup.">
       </div>
     </section>
 
     <section class="feature" aria-labelledby="f-hotkeys">
       <div>
         <h2 id="f-hotkeys">Global hotkeys</h2>
-        <p>Five windows of the same app sit on the taskbar with the same icon, and finding the
-          right one is guesswork. Give each clone its own key combination and go straight to
-          it, from whatever program you are in.</p>
+        <p>Your work and personal windows of the same app sit on the taskbar with the same
+          icon, and finding the right one is guesswork. Give each clone its own key
+          combination and go straight to it, from whatever program you are in.</p>
         <ul>
           <li>If the clone is open, the hotkey brings it to the front. If it is closed, it
             opens it.</li>
           <li>Launch profiles can have one too, and so can arranging the windows.</li>
-          <li>A hotkey needs two modifier keys (Ctrl+Alt+Shift+1, not Ctrl+C), so it cannot
-            take over a shortcut you use every day. Ctrl+Alt alone is refused with letters
-            and digits: Windows reads it as AltGr, and it would block typing @ or €.</li>
+          <li>A hotkey needs at least two modifier keys (Ctrl+Alt+Shift+1, not Ctrl+C), and
+            the app suggests combinations that programs rarely use. A global hotkey takes its
+            combination away from every other program, so pick ones you do not use elsewhere.
+            Ctrl+Alt alone is refused with letters and digits: Windows reads it as AltGr, and
+            it would block typing @ or €.</li>
           <li>They work while AppCloner is running, also when it is minimized to the tray.</li>
         </ul>
       </div>
       <div class="shot">
-        <img src="plus-hotkeys.png" width="874" height="977" loading="lazy"
+        <img src="plus-hotkeys.png" width="874" height="1007" loading="lazy"
              alt="The Global hotkeys window with four hotkeys: two for clones, one for a launch profile and one for arranging the windows.">
       </div>
     </section>
@@ -230,8 +239,8 @@
     <section class="feature" aria-labelledby="f-arrange">
       <div>
         <h2 id="f-arrange">Arrange windows</h2>
-        <p>Four accounts open usually means four windows on top of each other. One click lays
-          them out side by side so you can see all of them at once.</p>
+        <p>Work and personal windows open at the same time usually end up on top of each
+          other. One click lays them out side by side so you can see all of them at once.</p>
         <ul>
           <li>Grid, columns or rows, on the monitor you choose.</li>
           <li>It can run by itself when you open a launch profile: the clones open and take
@@ -260,10 +269,11 @@
             <p>Back in the same window, paste the key and press <em>Activate</em>.</p></li>
         </ol>
         <p class="sends"><strong>What the app sends, and when.</strong> A key from the store
-          is checked once over the internet, when you press Activate. The app sends the key
-          and this PC's name, so you can recognize the device on your purchase page. After
-          that AppCloner does not contact the store again, not at startup and not on a
-          timer.</p>
+          is checked over the internet only when you press Activate, and when you remove it
+          from a PC, so its activation is freed. The app sends the key, its version number and
+          this PC's name, so you can recognize the device in the store's customer portal.
+          AppCloner does not contact the store at any other time: not at startup and not on
+          a timer.</p>
       </div>
       <div class="shot">
         <img src="plus-license.png" width="874" height="1127" loading="lazy"
@@ -284,9 +294,9 @@
       </details>
       <details>
         <summary>On how many PCs can I use one key?</summary>
-        <p>On your own PCs, up to five activations. To move to a new PC, choose
-          <em>Remove the license from this PC</em> in the app, or free the old one from your
-          purchase page, and activate the key again.</p>
+        <p>On your own PCs. To move to a new PC, choose <em>Remove the license from this
+          PC</em> on the old one, then activate the key on the new one. If the old PC is gone,
+          you can free it from the store's customer portal.</p>
       </details>
       <details>
         <summary>What happens when the trial ends?</summary>
@@ -306,8 +316,10 @@
       </details>
       <details>
         <summary>What if the store closes one day?</summary>
-        <p>Your key keeps working. The activation is stored on your PC and the app does not
-          ask the store again.</p>
+        <p>A key that is already activated keeps working: the activation is stored on your
+          PC and the app does not ask the store again. Activating it on a new PC does need the
+          store, so if it ever closes, write to the support address on your receipt and you
+          will get a signed key, which the app checks offline with no store involved.</p>
       </details>
       <details>
         <summary>I only want to say thanks.</summary>

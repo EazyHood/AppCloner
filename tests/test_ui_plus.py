@@ -11,7 +11,7 @@ from datetime import date
 
 import pytest
 
-from appcloner.core import autobackup, ed25519, hotkeys, i18n
+from appcloner.core import ed25519, hotkeys, i18n
 from appcloner.core import license as lic
 from appcloner.core import plus_config as cfg
 from appcloner.core.manager import Manager
@@ -85,6 +85,12 @@ class FakeApp:
 
     def run_autobackup(self, parent=None, done=None):
         self.calls.append("backup")
+
+    def sync_autobackup(self, warn=False):
+        # Solo se apunta: la de verdad llama a `schtasks` (eso se prueba en
+        # test_ui_app_smoke, con la tarea de mentira).
+        self.calls.append(("sync", warn, bool(self.settings.get("autobackup_enabled")),
+                           self.plus_active()))
 
     def restore_backup(self, initialdir=None):
         self.calls.append(("restore", initialdir))
@@ -216,7 +222,8 @@ def test_store_key_flow_with_a_fake_store(root, fresh, monkeypatch):
         raise online.OnlineError("network", "sin red")
     dlg.remove_now(offline)
     assert lic.current() is None
-    assert "libera este equipo desde tu pagina de compra" in texts(dlg)
+    seen = texts(dlg)
+    assert "no se pudo avisar a la tienda" in seen and "portal de cliente de Polar" in seen
 
     # Y los motivos de rechazo de la tienda llegan traducidos a algo accionable.
     def gone(url, payload, form=False):
@@ -224,6 +231,47 @@ def test_store_key_flow_with_a_fake_store(root, fresh, monkeypatch):
     assert dlg.activate_now(key, gone) is False
     assert "La tienda no reconoce esa clave" in texts(dlg)
     assert sent == ["activate"]
+
+
+def test_a_failed_activation_keeps_the_pasted_key_to_fix_it(root, fresh):
+    from appcloner.ui.plus import PlusDialog
+
+    app = FakeApp(Manager())
+    dlg = build(PlusDialog, root, app)
+    dlg.key.insert(0, "ACP1.estonoes.unaclave")
+    dlg._activate()
+    assert "La clave no es valida." in dlg.msg.cget("text")
+    assert dlg.key.get() == "ACP1.estonoes.unaclave"            # no hay que volver a pegarla
+    assert str(dlg.activate_btn.cget("state")) == "normal"
+
+
+def test_a_license_that_could_not_be_removed_is_not_shown_as_removed(root, fresh, monkeypatch):
+    from appcloner.ui.plus import PlusDialog
+
+    app = FakeApp(Manager())
+    lic.activate(lic.build_token(SEED, "Ana", "P-1"))
+    dlg = build(PlusDialog, root, app)
+
+    def locked(post=None):
+        raise lic.LicenseError("locked")
+    monkeypatch.setattr(lic, "remove", locked)
+    dlg.remove_now()
+    assert "Otro programa tiene abierto el archivo de la licencia" in dlg.msg.cget("text")
+    assert "Plus activo" in texts(dlg) and "changed" not in app.calls
+    assert str(dlg.remove_btn.cget("state")) == "normal"
+
+
+def test_what_to_do_with_a_used_up_key_depends_on_the_store(monkeypatch):
+    from appcloner.ui.plus import error_text, removed_text
+
+    monkeypatch.setattr(cfg, "PROVIDER", "polar")
+    assert "portal de cliente de Polar" in error_text("refused")
+    monkeypatch.setattr(cfg, "PROVIDER", "gumroad")
+    assert "pide al vendedor" in error_text("refused")          # Gumroad no libera usos
+    assert "queda libre" in removed_text("polar", True)
+    assert "sigue contando" in removed_text("polar", False)
+    assert "Gumroad no devuelve" in removed_text("gumroad", True)
+    assert removed_text("signed", True) == "Licencia quitada de este equipo."
 
 
 def test_expired_trial_state_is_calm_and_still_sells(root, fresh):
@@ -237,14 +285,9 @@ def test_expired_trial_state_is_calm_and_still_sells(root, fresh):
 
 
 # ------------------------------------------------------- copias automaticas ---
-def test_autobackup_dialog_saves_what_it_shows(root, fresh, tmp_path, monkeypatch):
+def test_autobackup_dialog_saves_what_it_shows(root, fresh, tmp_path):
     from appcloner.ui import plus
 
-    synced = []
-    monkeypatch.setattr(autobackup, "sync_schedule",
-                        lambda s, active: synced.append((bool(s.get("autobackup_enabled")), active)) or True)
-    alerts = []
-    monkeypatch.setattr(plus, "alert", lambda *a: alerts.append(a[1:]))
     app = FakeApp(Manager(), plus_trial_started=lic._today().isoformat(),
                   autobackup_keep=7, autobackup_time="07:30", autobackup_when="WEEKLY")
     dlg = build(plus.AutoBackupDialog, root, app)
@@ -256,7 +299,8 @@ def test_autobackup_dialog_saves_what_it_shows(root, fresh, tmp_path, monkeypatc
     dlg.time.delete(0, "end")
     dlg.time.insert(0, "25:99")
     assert dlg.values() is None and dlg.apply() is False        # hora imposible: no se guarda nada
-    assert app.settings.get("autobackup_enabled") is None and synced == []
+    assert app.settings.get("autobackup_enabled") is None
+    assert not [c for c in app.calls if c[0] == "sync"]
 
     dlg.time.delete(0, "end")
     dlg.time.insert(0, "21:15")
@@ -267,7 +311,9 @@ def test_autobackup_dialog_saves_what_it_shows(root, fresh, tmp_path, monkeypatc
     assert app.settings.get("autobackup_time") == "21:15"
     assert app.settings.get("autobackup_keep") == 10
     assert app.settings.get("autobackup_when") == "WEEKLY"
-    assert synced == [(True, True)] and alerts == []
+    # La tarea la registra la ventana principal, en segundo plano y avisando si
+    # Windows la rechaza: este dialogo ya se ha cerrado cuando eso se sabe.
+    assert ("sync", True, True, True) in app.calls
     assert ("toast", "Copias automaticas activadas") in app.calls
     # El ciclo semanal empieza el dia en que se fija el horario.
     assert app.settings.get("autobackup_anchor") == date.today().isoformat()
@@ -286,25 +332,20 @@ def test_autobackup_dialog_warns_when_the_folder_goes_to_the_cloud(root, fresh, 
     assert "OneDrive" in dlg.cloud.cget("text") and "sesiones" in dlg.cloud.cget("text")
 
 
-def test_autobackup_dialog_says_when_windows_refused_the_task(root, fresh, monkeypatch):
+def test_autobackup_dialog_also_asks_to_remove_the_task_when_switched_off(root, fresh):
     from appcloner.ui import plus
 
-    monkeypatch.setattr(autobackup, "sync_schedule", lambda s, active: False)
-    alerts = []
-    monkeypatch.setattr(plus, "alert", lambda *a: alerts.append(a[1:]))
-    app = FakeApp(Manager(), plus_trial_started=lic._today().isoformat())
+    app = FakeApp(Manager(), plus_trial_started=lic._today().isoformat(),
+                  autobackup_enabled=True)
     dlg = build(plus.AutoBackupDialog, root, app)
-    dlg.enabled.select()
-    assert dlg.apply() is True and len(alerts) == 1             # se guarda, y se avisa
-    # Desactivada, que no haya tarea es lo esperado: no hay nada que avisar.
     dlg.enabled.deselect()
-    assert dlg.apply() is True and len(alerts) == 1
+    assert dlg.apply() is True
+    assert app.calls[-1] == ("sync", True, False, True)          # desactivada: quitar la tarea
 
 
 def test_autobackup_dialog_tools(root, fresh, tmp_path, monkeypatch):
     from appcloner.ui import plus
 
-    monkeypatch.setattr(autobackup, "sync_schedule", lambda s, active: True)
     opened = []
     monkeypatch.setattr(os, "startfile", lambda p: opened.append(p), raising=False)
     app = FakeApp(Manager(), plus_trial_started=lic._today().isoformat(),
@@ -333,6 +374,13 @@ def test_report_text_reads_like_a_sentence():
     assert "Chrome 2 (estaba abierto)" in text and "Invitado (clon invitado)" in text
     assert "Discord (falta espacio en disco)" in text
     assert "se cancelo" in text
+    # De un clon abierto se dice cuando se copio por ultima vez: si lo esta todos
+    # los dias a esa hora, «entra en la siguiente» no llega nunca.
+    text = report_text({"finished": "2026-12-09T13:00", "saved": [], "skipped": [
+        {"name": "WhatsApp", "reason": "open", "last": "2026-12-01T13:00"},
+        {"name": "Correo", "reason": "open", "last": ""}]})
+    assert "WhatsApp (estaba abierto; ultima copia: 01/12/2026 13:00)" in text
+    assert "Correo (estaba abierto; aun sin ninguna copia)" in text
 
 
 # ----------------------------------------------------------- atajos globales ---
@@ -456,6 +504,71 @@ def test_layout_dialog_survives_a_saved_monitor_that_is_gone(root, fresh):
     assert dlg.values() == {"layout_mode": "grid", "layout_monitor": 0, "layout_profiles": False}
 
 
+# ------------------------------------------------- tamano y botones a la vista ---
+class _Window:
+    """Una ventana principal de mentira, en el segundo monitor."""
+
+    def winfo_rootx(self):
+        return 2100
+
+    def winfo_rooty(self):
+        return 100
+
+    def winfo_width(self):
+        return 800
+
+    def winfo_height(self):
+        return 600
+
+
+def test_dialog_size_follows_the_interface_scale_and_stops_at_the_screen(monkeypatch):
+    from appcloner.ui import plus
+
+    monkeypatch.setattr(plus.winextra, "monitors", lambda: [
+        {"index": 0, "primary": True, "work": (0, 0, 1920, 1040)},
+        {"index": 1, "primary": False, "work": (1920, 0, 1366, 728)}])
+    monkeypatch.setattr(ctk.ScalingTracker, "get_window_scaling", lambda w: 1.0)
+    monkeypatch.setattr(ctk.ScalingTracker, "window_scaling", 1.0)
+    win = _Window()
+    assert plus._work_area(win) == (1920, 0, 1366, 728)        # el monitor de la ventana
+    monkeypatch.setattr(ctk.ScalingTracker, "widget_scaling", 1.0)
+    assert plus.fit_size(win, 560, 620) == (560, 620)
+    # A 125 % los controles crecen y el dialogo con ellos, hasta el alto util.
+    monkeypatch.setattr(ctk.ScalingTracker, "widget_scaling", 1.25)
+    assert plus.fit_size(win, 560, 620) == (700, 728 - 48)
+    monkeypatch.setattr(ctk.ScalingTracker, "widget_scaling", 1.5)
+    assert plus.fit_size(win, 580, 720) == (870, 728 - 48)
+    # Windows al 150 %: el mismo monitor tiene menos unidades de CTk.
+    monkeypatch.setattr(ctk.ScalingTracker, "widget_scaling", 1.0)
+    monkeypatch.setattr(ctk.ScalingTracker, "get_window_scaling", lambda w: 1.5)
+    assert plus.fit_size(win, 580, 720) == (580, int(728 / 1.5) - 48)
+    # Sin datos de monitores, la pantalla de Tk.
+    monkeypatch.setattr(plus.winextra, "monitors", lambda: [])
+    win.winfo_screenwidth = lambda: 1280
+    win.winfo_screenheight = lambda: 720
+    assert plus._work_area(win) == (0, 0, 1280, 720)
+
+
+def test_every_dialog_packs_its_buttons_before_the_part_that_gives_way(root, fresh, notepad):
+    """Con pack, lo ultimo que se empaqueta es lo primero que se queda sin sitio.
+
+    Antes los botones iban los ultimos y, a una escala del 125 %, «Guardar»,
+    «Cerrar» o «Anadir atajo» quedaban fuera de la ventana.
+    """
+    from appcloner.ui import plus
+
+    m = Manager()
+    app = FakeApp(m, plus_trial_started=lic._today().isoformat())
+    for cls in (plus.PlusDialog, plus.AutoBackupDialog, plus.HotkeysDialog, plus.LayoutDialog):
+        dlg = build(cls, root, app)
+        order = dlg.pack_slaves()
+        last = order[-1]
+        assert str(last.pack_info()["expand"]).lower() in ("1", "true"), cls.__name__
+        assert last.pack_info()["fill"] == "both", cls.__name__
+        assert order.index(dlg._foot) < order.index(last), cls.__name__
+        assert dlg._foot.pack_info()["side"] == "bottom", cls.__name__
+
+
 # ------------------------------------------------------------- seis idiomas ---
 @pytest.mark.parametrize("code", ["es", "en", "zh", "pt", "fr", "de"])
 def test_every_plus_dialog_builds_in_every_language(root, fresh, code, notepad):
@@ -481,3 +594,73 @@ def test_every_plus_dialog_builds_in_every_language(root, fresh, code, notepad):
             {"name": "x", "reason": r} for r in ("open", "empty", "guest", "encrypted")]})
     finally:
         i18n.set_language("es")
+
+
+# ------------------------------------------------------- lo que puede tardar ---
+def _wait(root, cond, seconds=5.0):
+    import time
+    deadline = time.monotonic() + seconds
+    while not cond() and time.monotonic() < deadline:
+        root.update()
+        time.sleep(0.01)
+    return cond()
+
+
+def test_slow_work_runs_in_a_thread_and_answers_on_the_ui_thread(root):
+    """La tienda (hasta 15 s sin red) y `schtasks` no pueden dejar la ventana en
+    «No responde»: el trabajo va en un hilo y el resultado vuelve al de la interfaz."""
+    import threading
+
+    from appcloner.ui.plus import run_in_background
+
+    ui = threading.get_ident()
+    got = []
+    worker = run_in_background(root, threading.get_ident,
+                               lambda value, error: got.append((value, error, threading.get_ident())),
+                               every=10)
+    assert _wait(root, lambda: got)
+    value, error, answered_on = got[0]
+    assert value != ui and error is None and answered_on == ui
+    assert not worker.is_alive()
+
+    # Un fallo dentro del hilo llega como error: no deja nada colgado en «Comprobando…».
+    got.clear()
+
+    def boom():
+        raise RuntimeError("sin tienda")
+    run_in_background(root, boom, lambda value, error: got.append((value, repr(error))), every=10)
+    assert _wait(root, lambda: got)
+    assert got == [(None, "RuntimeError('sin tienda')")]
+
+
+def test_removing_a_polar_key_waits_in_a_thread_and_says_so(root, fresh, monkeypatch):
+    from appcloner.core import license_online as online
+    from appcloner.ui import plus
+
+    monkeypatch.setattr(cfg, "PROVIDER", "polar")
+    monkeypatch.setattr(cfg, "POLAR_ORGANIZATION_ID", "11111111-1111-4111-8111-111111111111")
+    monkeypatch.setattr(cfg, "POLAR_BENEFIT_ID", "")
+    key = "APPCLONER-1C285B2D-6CE6-4BC7-B8BE-ADB6A7E304DA"
+    lic.activate(key, lambda url, payload, form=False: (200, {
+        "id": "ac-1", "license_key": {"id": "lk-1", "display_key": "****-E304DA"}}))
+    gate = __import__("threading").Event()
+
+    def slow_store(url, payload, form=False):
+        gate.wait(5)                          # la tienda tarda: la ventana no puede esperarla
+        return 204, None
+    monkeypatch.setattr(online, "_post", slow_store)
+    monkeypatch.setattr(plus, "ask", lambda *a, **k: True)
+    app = FakeApp(Manager())
+    app.after = root.after                    # la ventana principal recoge el resultado
+    dlg = build(plus.PlusDialog, root, app)
+    dlg._remove()
+    # Mientras la tienda contesta, el boton lo dice y la interfaz sigue viva.
+    assert dlg.remove_btn.cget("text") == "Quitando…"
+    assert str(dlg.remove_btn.cget("state")) == "disabled"
+    root.update()
+    gate.set()
+    # Se espera a la interfaz, no al archivo: leerlo en bucle mientras el hilo lo
+    # borra es justo lo que Windows no deja hacer (ver test_license).
+    assert _wait(root, lambda: "changed" in app.calls)
+    assert lic.stored_kind() == ""
+    assert "queda libre" in texts(dlg)

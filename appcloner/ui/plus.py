@@ -4,12 +4,23 @@ Regla de esta pantalla: nunca se le pone delante a quien no la pidio. No hay
 avisos al arrancar ni cuenta atras en la ventana principal. Se abre cuando la
 persona pulsa «AppCloner Plus» o una de las tres funciones que abre, y dice con
 claridad que todo lo demas es y seguira siendo gratis.
+
+Dos reglas de forma, para los cuatro dialogos:
+
+- **Los botones de abajo siempre se ven.** El tamano crece con la escala de
+  interfaz de Preferencias y nunca pasa del alto de la pantalla; el pie se
+  empaqueta primero y lo de en medio se desplaza. Un «Guardar» fuera de la
+  ventana es un ajuste que no se puede guardar.
+- **Nada que pueda tardar corre en el hilo de la interfaz.** Hablar con la
+  tienda (hasta 15 s sin red) y registrar la tarea con `schtasks` van en un hilo,
+  y su resultado vuelve por la ventana principal, que sigue ahi aunque el dialogo
+  se cierre mientras tanto.
 """
 from __future__ import annotations
 
 import os
 import threading
-from datetime import date
+from datetime import date, datetime
 from tkinter import filedialog
 
 import customtkinter as ctk
@@ -18,9 +29,135 @@ from ..core import autobackup, hotkeys, plus_config, winextra
 from ..core import license as lic
 from ..core.i18n import tr
 from . import theme
-from .dialogs import ModalBase, _check, _entry, _ghost, _label, _menu, _primary, _section, alert, ask
+from .dialogs import ModalBase, _check, _entry, _ghost, _label, _menu, _primary, _section, ask
+
+# Margen del contenido dentro del centro desplazable: 12 por fuera y 16 por dentro
+# caen donde los 28 de la cabecera y el pie.
+_IN = 16
 
 
+# ------------------------------------------------------------ forma y tiempo ---
+def _scales(master) -> tuple[float, float]:
+    """(cuanto crecen los controles respecto a la ventana, escala de la ventana en pixeles)."""
+    try:
+        ratio = float(ctk.ScalingTracker.widget_scaling) / float(ctk.ScalingTracker.window_scaling)
+    except (AttributeError, TypeError, ValueError, ZeroDivisionError):
+        ratio = 1.0
+    try:
+        window = float(ctk.ScalingTracker.get_window_scaling(master)) or 1.0
+    except Exception:          # noqa: BLE001 - sin datos de escala, la de 100 %
+        window = 1.0
+    return min(max(ratio, 0.8), 2.0), window
+
+
+def _work_area(master) -> tuple[int, int, int, int]:
+    """(x, y, ancho, alto) en pixeles reales del monitor donde esta `master`.
+
+    Con dos pantallas la principal no tiene por que ser la de la ventana. Sin
+    datos de monitores, la pantalla que da Tk.
+    """
+    try:
+        cx = master.winfo_rootx() + master.winfo_width() // 2
+        cy = master.winfo_rooty() + master.winfo_height() // 2
+    except Exception:          # noqa: BLE001
+        cx = cy = 0
+    mons = winextra.monitors()
+    for m in mons:
+        x, y, w, h = m["work"]
+        if x <= cx < x + w and y <= cy < y + h:
+            return x, y, w, h
+    for m in mons:
+        if m.get("primary"):
+            return tuple(m["work"])
+    try:
+        return 0, 0, master.winfo_screenwidth(), master.winfo_screenheight()
+    except Exception:          # noqa: BLE001
+        return 0, 0, 1280, 720
+
+
+def fit_size(master, width: int, height: int) -> tuple[int, int]:
+    """Tamano de un dialogo (en unidades de CTk) para la escala elegida, sin salirse.
+
+    La escala de Preferencias (80-150 %) agranda los controles y el ajuste de
+    linea, pero no las ventanas: un dialogo de tamano fijo perdia sus botones de
+    abajo desde el 125 %. Se agranda en proporcion y, si no cabe en el area de
+    trabajo del monitor, se queda en lo que cabe.
+    """
+    ratio, window = _scales(master)
+    _x, _y, aw, ah = _work_area(master)
+    w = min(round(width * ratio), int(aw / window) - 16)
+    h = min(round(height * ratio), int(ah / window) - 48)      # la barra de titulo va aparte
+    return max(w, 360), max(h, 360)
+
+
+def run_in_background(owner, work, done, every: int = 120):
+    """Hace `work()` en un hilo y entrega `done(resultado, error)` en el hilo de la interfaz.
+
+    El resultado se recoge mirando cada `every` ms desde la interfaz, en vez de
+    que el hilo llame a Tk: asi no depende de que el bucle principal este en
+    marcha y las pruebas lo ejercitan con `update()`. `owner` tiene que durar lo
+    que dure el trabajo: la ventana principal, no un dialogo que se cierra antes.
+    """
+    box: dict = {}
+
+    def run():
+        try:
+            box["value"] = work()
+        except Exception as exc:      # noqa: BLE001 - se entrega, no se pierde en el hilo
+            box["error"] = exc
+        box["done"] = True
+
+    def check():
+        if not box.get("done"):
+            try:
+                owner.after(every, check)
+            except Exception:         # noqa: BLE001 - la ventana ya no existe
+                pass
+            return
+        done(box.get("value"), box.get("error"))
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    owner.after(every, check)
+    return worker
+
+
+class _PlusModal(ModalBase):
+    """Dialogo a la medida de la escala de interfaz y del monitor de la ventana."""
+
+    def __init__(self, master, title: str, width: int, height: int):
+        super().__init__(master, title, *fit_size(master, width, height))
+
+    def _center(self, master, w, h):
+        """Centrado sobre la ventana principal, sin salirse del area de trabajo.
+
+        Tk mide la posicion en pixeles reales y CTk multiplica el ancho y el alto
+        por la escala de la ventana: todo se pasa a pixeles reales antes de restar.
+        """
+        master.update_idletasks()
+        _ratio, window = _scales(master)
+        ax, ay, aw, ah = _work_area(master)
+        pw, ph = round(w * window), round(h * window)
+        x = master.winfo_rootx() + (master.winfo_width() - pw) // 2
+        y = master.winfo_rooty() + (master.winfo_height() - ph) // 2
+        x = max(ax, min(x, ax + aw - pw))
+        y = max(ay, min(y, ay + ah - ph - round(40 * window)))
+        self.geometry(f"{w}x{h}+{x}+{y}")
+
+
+def _body(dialog):
+    """Centro desplazable: lo que no quepa se desplaza, y el pie no se mueve."""
+    body = ctk.CTkScrollableFrame(dialog, fg_color="transparent")
+    body.pack(fill="both", expand=True, padx=12)
+    return body
+
+
+def _title(dialog, text: str):
+    ctk.CTkLabel(dialog, text=text, font=theme.font(20, "bold"),
+                 text_color=theme.TEXT, anchor="w").pack(fill="x", padx=28, pady=(22, 6))
+
+
+# ------------------------------------------------------------------- textos ---
 def feature_list() -> list[tuple[str, str, str]]:
     """(id, titulo, que hace) de lo que abre Plus. Un solo sitio para los tres textos."""
     return [
@@ -44,6 +181,15 @@ def days_text(n: int) -> str:
 
 def error_text(code: str) -> str:
     """Lo que se le dice a la persona cuando una clave no entra."""
+    if code == "refused":
+        # Que hacer depende de la tienda: Polar libera activaciones (al quitar la
+        # licencia en un equipo, o desde su portal); Gumroad no devuelve usos.
+        if plus_config.PROVIDER == "gumroad":
+            return tr("Esa clave ya gasto sus activaciones, o fue desactivada. Gumroad no "
+                      "deja liberarlas desde la app: pide al vendedor que la reinicie.")
+        return tr("Esa clave ya no admite mas activaciones, o fue desactivada. Quitala en "
+                  "otro de tus equipos, o libera uno desde tu portal de cliente de Polar, "
+                  "y vuelve a intentarlo.")
     return {
         "empty": tr("Pega la clave en la casilla."),
         "format": tr("Eso no parece una clave de AppCloner Plus. Copiala entera, sin "
@@ -55,15 +201,29 @@ def error_text(code: str) -> str:
                       "intentalo otra vez; no se ha gastado ninguna activacion."),
         "not_found": tr("La tienda no reconoce esa clave. Copiala tal como aparece en "
                         "el correo de la compra."),
-        "refused": tr("Esa clave ya no admite mas activaciones, o fue desactivada. "
-                      "Libera un equipo desde tu pagina de compra y vuelve a intentarlo."),
         "unavailable": tr("Esta version solo admite claves firmadas, las que empiezan "
                           "por ACP1."),
+        "locked": tr("Otro programa tiene abierto el archivo de la licencia (puede ser el "
+                     "antivirus). Intentalo otra vez en unos segundos."),
     }.get(code, tr("La tienda respondio algo inesperado. Intentalo mas tarde."))
 
 
+def removed_text(kind: str, freed: bool) -> str:
+    """Lo que se le dice al quitar la licencia, segun lo que pueda hacer su tienda."""
+    if kind == "polar":
+        if freed:
+            return tr("Licencia quitada. Su activacion queda libre para otro equipo.")
+        return tr("Licencia quitada de este equipo, pero no se pudo avisar a la tienda: la "
+                  "activacion sigue contando. Puedes liberarla desde tu portal de cliente "
+                  "de Polar.")
+    if kind == "gumroad":
+        return tr("Licencia quitada de este equipo. Gumroad no devuelve activaciones: esta "
+                  "sigue contando entre las de tu clave.")
+    return tr("Licencia quitada de este equipo.")
+
+
 # ------------------------------------------------------------------ licencia ---
-class PlusDialog(ModalBase):
+class PlusDialog(_PlusModal):
     """Que es Plus, en que punto esta en este equipo, y donde se pega la clave.
 
     Cabecera y pie fijos; lo de en medio se desplaza. Con el texto en aleman o a
@@ -89,7 +249,7 @@ class PlusDialog(ModalBase):
     def _status(self):
         return lic.status(self.app.settings)
 
-    def _render(self, message: str = "", ok: bool = False):
+    def _render(self, message: str = "", ok: bool = False, color=None):
         for box in (self._head, self._mid, self._foot):
             for w in box.winfo_children():
                 w.destroy()
@@ -131,8 +291,8 @@ class PlusDialog(ModalBase):
 
         foot = self._foot
         self.msg = ctk.CTkLabel(foot, text=message, font=theme.font(12),
-                                text_color=theme.GREEN if ok else theme.RED, anchor="w",
-                                justify="left", wraplength=520)
+                                text_color=color or (theme.GREEN if ok else theme.RED),
+                                anchor="w", justify="left", wraplength=520)
         self.msg.pack(fill="x", padx=28, pady=(6, 0))
         row = ctk.CTkFrame(foot, fg_color="transparent")
         row.pack(fill="x", padx=28, pady=(8, 16))
@@ -170,8 +330,9 @@ class PlusDialog(ModalBase):
         self.activate_btn.pack(side="left", padx=(8, 0))
         ctk.CTkLabel(body, text=tr("Una clave firmada (empieza por ACP1) se comprueba en "
                                    "este equipo, sin conexion. Una clave de la tienda se "
-                                   "valida una sola vez por internet: se envian la clave y "
-                                   "el nombre de este equipo, nada mas."),
+                                   "comprueba por internet solo al activarla y al quitarla: "
+                                   "se envian la clave, la version de AppCloner y el nombre "
+                                   "de este equipo."),
                      font=theme.font(11), text_color=theme.FAINT, anchor="w", justify="left",
                      wraplength=490).pack(fill="x", padx=12, pady=(6, 8))
 
@@ -197,6 +358,18 @@ class PlusDialog(ModalBase):
                      wraplength=490).pack(fill="x", padx=12, pady=(4, 8))
 
     # --- acciones ---
+    def _alive(self) -> bool:
+        try:
+            return bool(self.winfo_exists())
+        except Exception:          # noqa: BLE001
+            return False
+
+    def _in_background(self, work, done):
+        """La espera va en un hilo y el resultado vuelve por la ventana principal:
+        si este dialogo se cierra a medias, lo hecho (activar, quitar) cuenta igual."""
+        owner = self.app if callable(getattr(self.app, "after", None)) else self
+        run_in_background(owner, work, done)
+
     def _buy(self):
         self.app._open_url(plus_config.buy_url())
 
@@ -207,27 +380,33 @@ class PlusDialog(ModalBase):
             self._render(tr("Prueba activada: tienes 14 dias con las tres funciones "
                             "abiertas."), ok=True)
 
-    def activate_now(self, key: str, post=None) -> bool:
-        """Activa la clave y repinta. Sincrono: lo usan la interfaz y las pruebas."""
+    def _activation(self, key: str, post=None) -> tuple[str, bool]:
         try:
             lic.activate(key, post)
         except lic.LicenseError as exc:
-            self._activation_done(error_text(exc.code), False)
-            return False
-        self._activation_done(tr("Clave activada. Gracias por apoyar AppCloner."), True)
-        return True
+            return error_text(exc.code), False
+        return tr("Clave activada. Gracias por apoyar AppCloner."), True
+
+    def activate_now(self, key: str, post=None) -> bool:
+        """Activa la clave y repinta. Sincrono: lo usan las claves firmadas y las pruebas."""
+        message, ok = self._activation(key, post)
+        self._activation_done(message, ok)
+        return ok
 
     def _activation_done(self, message: str, ok: bool):
         self._busy = False
         if ok:
             self.changed = True
             self.app.on_plus_changed()
-        try:
-            alive = bool(self.winfo_exists())
-        except Exception:
-            alive = False
-        if alive:
+        if not self._alive():
+            return
+        if ok:
             self._render(message, ok)
+            return
+        # No cambio nada: se dice por que sin redibujar, y la clave pegada sigue
+        # en la casilla para corregirla.
+        self.msg.configure(text=message, text_color=theme.RED)
+        self.activate_btn.configure(state="normal", text=tr("Activar"))
 
     def _activate(self):
         if self._busy:
@@ -236,43 +415,67 @@ class PlusDialog(ModalBase):
         if not lic.clean_key(key):
             self.msg.configure(text=error_text("empty"), text_color=theme.RED)
             return
-        if lic.looks_signed(lic.clean_key(key)):
-            self.activate_now(key)             # local: no hay nada que esperar
+        if not lic.activation_goes_online(key):
+            self.activate_now(key)             # firmada: se comprueba aqui mismo
             return
-        # Clave de la tienda: hay una llamada de red, fuera del hilo de la interfaz.
         self._busy = True
         self.activate_btn.configure(state="disabled", text=tr("Comprobando…"))
         self.msg.configure(text="")
 
-        def work():
-            try:
-                lic.activate(key)
-                result = (tr("Clave activada. Gracias por apoyar AppCloner."), True)
-            except lic.LicenseError as exc:
-                result = (error_text(exc.code), False)
-            except Exception:      # noqa: BLE001 - el boton no puede quedarse en «Comprobando…»
-                result = (error_text("server"), False)
-            try:
-                self.after(0, lambda: self._activation_done(*result))
-            except Exception:
-                pass
-        threading.Thread(target=work, daemon=True).start()
+        def done(result, _error):
+            # Un fallo inesperado del hilo no deja el boton en «Comprobando…».
+            message, ok = result if result else (error_text("server"), False)
+            self._activation_done(message, ok)
+        self._in_background(lambda: self._activation(key), done)
 
     def _remove(self):
+        if self._busy:
+            return
         if not ask(self, tr("Quitar la licencia"),
                    tr("AppCloner Plus dejara de estar activo en este equipo. Podras "
                       "volver a activarlo con la misma clave."),
                    ok_text=tr("Quitar"), danger=True):
             return
-        self.remove_now()
+        kind = lic.stored_kind()
+        if kind != "polar":
+            self.remove_now()                  # firmada o Gumroad: no hay red de por medio
+            return
+        self._busy = True
+        self.remove_btn.configure(state="disabled", text=tr("Quitando…"))
+
+        def done(freed, error):
+            if error is not None:
+                self._removal_failed(getattr(error, "code", "locked"))
+            else:
+                self._removal_done(kind, bool(freed))
+        self._in_background(lic.remove, done)
 
     def remove_now(self, post=None):
-        freed = lic.remove(post)
+        """Quita la licencia y repinta. Sincrono: lo usan las pruebas y las claves sin tienda."""
+        kind = lic.stored_kind()
+        try:
+            freed = lic.remove(post)
+        except lic.LicenseError as exc:
+            self._removal_failed(exc.code)
+            return
+        self._removal_done(kind, freed)
+
+    def _removal_failed(self, code: str):
+        """La licencia sigue puesta: se dice por que y el boton vuelve a servir."""
+        self._busy = False
+        if self._alive():
+            self.msg.configure(text=error_text(code), text_color=theme.RED)
+            self.remove_btn.configure(state="normal",
+                                      text=tr("Quitar la licencia de este equipo"))
+
+    def _removal_done(self, kind: str, freed: bool):
+        self._busy = False
         self.changed = True
         self.app.on_plus_changed()
-        self._render(tr("Licencia quitada de este equipo.") if freed else
-                     tr("Licencia quitada. No se pudo avisar a la tienda: libera este "
-                        "equipo desde tu pagina de compra."), ok=freed)
+        if self._alive():
+            warn = kind == "polar" and not freed
+            self._render(removed_text(kind, freed), ok=not warn,
+                         color=theme.AMBER if warn else None)
 
 
 # ------------------------------------------------------- copias automaticas ---
@@ -286,13 +489,26 @@ def skip_text(reason: str) -> str:
 def _local_time(iso: str) -> str:
     """Fecha de la copia como el resto de la app (dd/mm/aaaa hh:mm, hora local)."""
     try:
-        from datetime import datetime
         dt = datetime.fromisoformat(iso)
         if dt.tzinfo:
             dt = dt.astimezone()
         return dt.strftime("%d/%m/%Y %H:%M")
     except (TypeError, ValueError):
         return str(iso or "")[:16].replace("T", " ")
+
+
+def _skipped_entry(s: dict) -> str:
+    """«WhatsApp (estaba abierto; ultima copia: 01/12/2026 13:00)».
+
+    De un clon abierto se dice cuando se copio por ultima vez: si esta abierto
+    todos los dias a esa hora, «entra en la siguiente» no llega nunca, y esto es
+    lo que lo deja ver.
+    """
+    why = skip_text(str(s.get("reason")))
+    if s.get("reason") == autobackup.SKIP_OPEN and "last" in s:
+        why += "; " + (tr("ultima copia: {when}").format(when=_local_time(str(s["last"])))
+                       if s.get("last") else tr("aun sin ninguna copia"))
+    return f"{s.get('name', '?')} ({why})"
 
 
 def report_text(rep: dict | None) -> str:
@@ -306,8 +522,7 @@ def report_text(rep: dict | None) -> str:
     skipped = rep.get("skipped") or []
     if skipped:
         lines.append(tr("Sin copiar: {list}").format(list=", ".join(
-            f"{s.get('name', '?')} ({skip_text(str(s.get('reason')))})" for s in skipped[:6])
-            + ("…" if len(skipped) > 6 else "")))
+            _skipped_entry(s) for s in skipped[:6]) + ("…" if len(skipped) > 6 else "")))
     errors = rep.get("errors") or []
     if errors:
         def why(err):
@@ -319,29 +534,35 @@ def report_text(rep: dict | None) -> str:
     return "\n".join(lines)
 
 
-class AutoBackupDialog(ModalBase):
+class AutoBackupDialog(_PlusModal):
     KEEP = ["3", "5", "7", "10", "14", "30"]
 
     def __init__(self, master, app):
-        super().__init__(master, tr("Copias automaticas"), 560, 590)
+        super().__init__(master, tr("Copias automaticas"), 560, 620)
         self.app = app
         self.s = app.settings
-        ctk.CTkLabel(self, text=tr("Copias automaticas"), font=theme.font(20, "bold"),
-                     text_color=theme.TEXT).pack(anchor="w", padx=28, pady=(22, 2))
-        ctk.CTkLabel(self, text=tr("AppCloner guarda la sesion de todos tus clones sin que "
+        # El pie, primero: es lo ultimo que se queda sin sitio.
+        self._foot = ctk.CTkFrame(self, fg_color="transparent")
+        self._foot.pack(side="bottom", fill="x", padx=28, pady=16)
+        _ghost(self._foot, tr("Cancelar"), self._close).pack(side="right")
+        _primary(self._foot, tr("Guardar"), self._save).pack(side="right", padx=(0, 10))
+        _title(self, tr("Copias automaticas"))
+        body = self._body = _body(self)
+
+        ctk.CTkLabel(body, text=tr("AppCloner guarda la sesion de todos tus clones sin que "
                                    "tengas que acordarte. Cada copia se restaura con "
                                    "«Restaurar copia de un clon», como las manuales."),
-                     font=theme.font(12), text_color=theme.MUTED, wraplength=500,
-                     justify="left").pack(anchor="w", padx=28, pady=(0, 10))
+                     font=theme.font(12), text_color=theme.MUTED, wraplength=460,
+                     justify="left", anchor="w").pack(fill="x", padx=_IN, pady=(0, 10))
 
-        self.enabled = _check(self, tr("Hacer copias automaticas"))
-        self.enabled.pack(anchor="w", padx=28, pady=(2, 10))
+        self.enabled = _check(body, tr("Hacer copias automaticas"))
+        self.enabled.pack(anchor="w", padx=_IN, pady=(2, 10))
         if self.s.get("autobackup_enabled"):
             self.enabled.select()
 
-        _label(self, tr("Carpeta de las copias")).pack(anchor="w", padx=28)
-        row = ctk.CTkFrame(self, fg_color="transparent")
-        row.pack(fill="x", padx=28, pady=(4, 10))
+        _label(body, tr("Carpeta de las copias")).pack(anchor="w", padx=_IN)
+        row = ctk.CTkFrame(body, fg_color="transparent")
+        row.pack(fill="x", padx=_IN, pady=(4, 10))
         self.folder = _entry(row, str(autobackup.default_dir()))
         self.folder.pack(side="left", fill="x", expand=True)
         if self.s.get("autobackup_dir"):
@@ -353,12 +574,12 @@ class AutoBackupDialog(ModalBase):
         # Una copia lleva las sesiones abiertas de cada cuenta. Si la carpeta la
         # sube un servicio a la nube, se dice; no se prohibe.
         self._folder_row = row
-        self.cloud = ctk.CTkLabel(self, text="", font=theme.font(11), text_color=theme.AMBER,
-                                  anchor="w", justify="left", wraplength=500)
+        self.cloud = ctk.CTkLabel(body, text="", font=theme.font(11), text_color=theme.AMBER,
+                                  anchor="w", justify="left", wraplength=460)
         self._check_cloud()
 
-        three = ctk.CTkFrame(self, fg_color="transparent")
-        three.pack(fill="x", padx=28)
+        three = ctk.CTkFrame(body, fg_color="transparent")
+        three.pack(fill="x", padx=_IN)
         c1 = ctk.CTkFrame(three, fg_color="transparent"); c1.pack(side="left", fill="x", expand=True, padx=(0, 6))
         c2 = ctk.CTkFrame(three, fg_color="transparent"); c2.pack(side="left", fill="x", expand=True, padx=6)
         c3 = ctk.CTkFrame(three, fg_color="transparent"); c3.pack(side="left", fill="x", expand=True, padx=(6, 0))
@@ -366,42 +587,44 @@ class AutoBackupDialog(ModalBase):
         _label(c1, tr("Frecuencia")).pack(anchor="w")
         self.when = _menu(c1, list(self._when.values()),
                           self._when.get(str(self.s.get("autobackup_when")), self._when["DAILY"]))
+        self.when.configure(width=120)
         self.when.pack(fill="x", pady=(4, 0))
         _label(c2, tr("Hora (24 h)")).pack(anchor="w")
         self.time = _entry(c2, "13:00")
+        self.time.configure(width=110)
         self.time.insert(0, autobackup.clean_time(self.s.get("autobackup_time")))
         self.time.pack(fill="x", pady=(4, 0))
         _label(c3, tr("Copias por clon")).pack(anchor="w")
         keep = str(self.s.get("autobackup_keep") or 5)
         self.keep = _menu(c3, self.KEEP, keep if keep in self.KEEP else "5")
+        self.keep.configure(width=110)
         self.keep.pack(fill="x", pady=(4, 0))
 
-        ctk.CTkLabel(self, text=tr("Si el equipo estaba apagado a esa hora, la copia se hace "
-                                   "al encenderlo. Un clon abierto se salta y entra en la "
-                                   "siguiente; los invitados y los cifrados con EFS no se "
-                                   "copian."),
-                     font=theme.font(11), text_color=theme.FAINT, wraplength=500,
-                     justify="left").pack(anchor="w", padx=28, pady=(10, 6))
+        ctk.CTkLabel(body, text=tr("Si el equipo estaba apagado a esa hora, la copia se hace "
+                                   "al encenderlo. Un clon abierto a esa hora no se puede "
+                                   "copiar: se intenta en la siguiente y, si lleva una semana "
+                                   "sin copia, AppCloner te avisa. Los invitados y los "
+                                   "cifrados con EFS no se copian."),
+                     font=theme.font(11), text_color=theme.FAINT, wraplength=460,
+                     justify="left", anchor="w").pack(fill="x", padx=_IN, pady=(10, 6))
 
-        _section(self, tr("Ultima copia")).pack(anchor="w", padx=28, pady=(8, 2))
-        self.report = ctk.CTkLabel(self, text=report_text(autobackup.last_report()),
+        _section(body, tr("Ultima copia")).pack(anchor="w", padx=_IN, pady=(8, 2))
+        self.report = ctk.CTkLabel(body, text=report_text(autobackup.last_report()),
                                    font=theme.font(12), text_color=theme.MUTED, anchor="w",
-                                   justify="left", wraplength=500)
-        self.report.pack(fill="x", padx=28)
+                                   justify="left", wraplength=460)
+        self.report.pack(fill="x", padx=_IN)
 
-        tools = ctk.CTkFrame(self, fg_color="transparent")
-        tools.pack(fill="x", padx=28, pady=(12, 0))
-        for label, cmd in [(tr("Copiar ahora"), self._run_now),
-                           (tr("Abrir la carpeta"), self._open_folder),
-                           (tr("Restaurar una copia…"), self._restore)]:
-            ctk.CTkButton(tools, text=label, height=34, font=theme.font(12), fg_color=theme.INPUT,
+        # Tres botones que en aleman no caben en una fila: dos y uno.
+        tools = ctk.CTkFrame(body, fg_color="transparent")
+        tools.pack(fill="x", padx=_IN, pady=(12, 4))
+        tools2 = ctk.CTkFrame(body, fg_color="transparent")
+        tools2.pack(fill="x", padx=_IN, pady=(4, 8))
+        for parent, label, cmd in [(tools, tr("Copiar ahora"), self._run_now),
+                                   (tools, tr("Abrir la carpeta"), self._open_folder),
+                                   (tools2, tr("Restaurar una copia…"), self._restore)]:
+            ctk.CTkButton(parent, text=label, height=34, font=theme.font(12), fg_color=theme.INPUT,
                           hover_color=theme.CARD_HOVER, text_color=theme.TEXT, border_width=1,
                           border_color=theme.STROKE, command=cmd).pack(side="left", padx=(0, 8))
-
-        actions = ctk.CTkFrame(self, fg_color="transparent")
-        actions.pack(side="bottom", fill="x", padx=28, pady=16)
-        _ghost(actions, tr("Cancelar"), self._close).pack(side="right")
-        _primary(actions, tr("Guardar"), self._save).pack(side="right", padx=(0, 10))
         self.bind("<Escape>", lambda _e: self._close())
 
     def _browse(self):
@@ -421,7 +644,7 @@ class AutoBackupDialog(ModalBase):
                                      "tus sesiones abiertas.").format(service=service)
                              if service else "")
         if service:          # solo ocupa sitio cuando hay algo que decir
-            self.cloud.pack(fill="x", padx=28, pady=(0, 8), after=self._folder_row)
+            self.cloud.pack(fill="x", padx=_IN, pady=(0, 8), after=self._folder_row)
         else:
             self.cloud.pack_forget()
         return service
@@ -440,7 +663,12 @@ class AutoBackupDialog(ModalBase):
                 "autobackup_keep": int(self.keep.get())}
 
     def apply(self) -> bool:
-        """Guarda los ajustes y deja la tarea programada como corresponde."""
+        """Guarda los ajustes y pide que la tarea programada quede como dicen.
+
+        La tarea la registra la ventana principal en segundo plano: `schtasks`
+        puede tardar segundos, y si Windows no deja crearla el aviso sale alli,
+        porque este dialogo puede estar ya cerrado.
+        """
         vals = self.values()
         if vals is None:
             return False
@@ -453,11 +681,7 @@ class AutoBackupDialog(ModalBase):
             # El ciclo semanal empieza el dia en que se fija, y no se mueve
             # aunque la tarea se vuelva a registrar en cada arranque.
             self.s.set("autobackup_anchor", date.today().isoformat())
-        scheduled = autobackup.sync_schedule(self.s, self.app.plus_active())
-        if vals["autobackup_enabled"] and not scheduled:
-            alert(self, tr("Aviso"), tr("No se pudo crear la tarea programada de Windows. "
-                                        "La copia manual («Copiar ahora») sigue "
-                                        "funcionando."))
+        self.app.sync_autobackup(warn=True)
         return True
 
     def _save(self):
@@ -522,32 +746,34 @@ def hotkey_error(code: str) -> str:
             }.get(code, tr("Esa combinacion no vale."))
 
 
-class HotkeysDialog(ModalBase):
+class HotkeysDialog(_PlusModal):
+    """La lista de atajos se lleva el sitio que sobre, y es lo primero que encoge.
+
+    No va dentro de un centro desplazable como los otros dialogos: la lista ya se
+    desplaza, y dos zonas desplazables una dentro de otra se pelean por la rueda.
+    Se empaqueta la ultima para que, si falta alto, ceda ella y no el formulario.
+    """
+
     def __init__(self, master, app, preset: str | None = None):
-        super().__init__(master, tr("Atajos globales"), 580, 620)
+        super().__init__(master, tr("Atajos globales"), 580, 640)
         self.app = app
         self.s = app.settings
-        ctk.CTkLabel(self, text=tr("Atajos globales"), font=theme.font(20, "bold"),
-                     text_color=theme.TEXT).pack(anchor="w", padx=28, pady=(22, 2))
-        ctk.CTkLabel(self, text=tr("Funcionan desde cualquier programa mientras AppCloner "
-                                   "esta abierto (puede estar minimizado en la bandeja). Si "
-                                   "el clon esta abierto lo traen al frente; si no, lo abren."),
-                     font=theme.font(12), text_color=theme.MUTED, wraplength=520,
-                     justify="left").pack(anchor="w", padx=28, pady=(0, 10))
+        foot = ctk.CTkFrame(self, fg_color="transparent")
+        foot.pack(side="bottom", fill="x", padx=28, pady=16)
+        _ghost(foot, tr("Cerrar"), self._close).pack(side="right")
+        self._foot = foot
 
-        self.list = ctk.CTkScrollableFrame(self, fg_color=theme.CARD, corner_radius=10,
-                                           border_width=1, border_color=theme.STROKE, height=180)
-        self.list.pack(fill="x", padx=28)
-
-        _section(self, tr("Nuevo atajo")).pack(anchor="w", padx=28, pady=(14, 4))
+        form = ctk.CTkFrame(self, fg_color="transparent")
+        form.pack(side="bottom", fill="x", padx=28)
+        _section(form, tr("Nuevo atajo")).pack(anchor="w", pady=(14, 4))
         self._targets = self._target_map()
         names = list(self._targets) or [tr("(no hay clones)")]
         default = next((n for n, a in self._targets.items() if a == preset), names[0])
-        self.target = _menu(self, names, default)
-        self.target.pack(fill="x", padx=28)
+        self.target = _menu(form, names, default)
+        self.target.pack(fill="x")
 
-        row = ctk.CTkFrame(self, fg_color="transparent")
-        row.pack(fill="x", padx=28, pady=(10, 0))
+        row = ctk.CTkFrame(form, fg_color="transparent")
+        row.pack(fill="x", pady=(10, 0))
         self._mods = {}
         for name, _flag in hotkeys.MODIFIERS:
             chk = _check(row, name)
@@ -563,19 +789,29 @@ class HotkeysDialog(ModalBase):
 
         # El boton va en su fila: junto a las casillas no cabia y quedaba fuera de
         # la ventana, que es un dialogo de atajos sin forma de anadir un atajo.
-        add = ctk.CTkFrame(self, fg_color="transparent")
-        add.pack(fill="x", padx=28, pady=(12, 0))
+        add = ctk.CTkFrame(form, fg_color="transparent")
+        add.pack(fill="x", pady=(12, 0))
         ctk.CTkButton(add, text=tr("Anadir atajo"), width=150, height=36, fg_color=theme.ACCENT,
                       hover_color=theme.ACCENT_HOVER, text_color=theme.ON_ACCENT,
                       font=theme.font(12, "bold"), command=self._add).pack(side="left")
         self.msg = ctk.CTkLabel(add, text="", font=theme.font(12), text_color=theme.RED,
                                 anchor="w", justify="left", wraplength=350)
         self.msg.pack(side="left", fill="x", expand=True, padx=(12, 0))
-        ctk.CTkLabel(self, text=tr("Un atajo global deja de llegar a los demas programas: "
+        ctk.CTkLabel(form, text=tr("Un atajo global deja de llegar a los demas programas: "
                                    "elige combinaciones que no uses dentro de ellos."),
                      font=theme.font(11), text_color=theme.FAINT, wraplength=520,
-                     justify="left").pack(anchor="w", padx=28, pady=(4, 0))
-        _ghost(self, tr("Cerrar"), self._close).pack(side="bottom", anchor="e", padx=28, pady=16)
+                     justify="left", anchor="w").pack(fill="x", pady=(4, 0))
+
+        _title(self, tr("Atajos globales"))
+        ctk.CTkLabel(self, text=tr("Funcionan desde cualquier programa mientras AppCloner "
+                                   "esta abierto (puede estar minimizado en la bandeja). Si "
+                                   "el clon esta abierto lo traen al frente; si no, lo abren."),
+                     font=theme.font(12), text_color=theme.MUTED, wraplength=520,
+                     justify="left", anchor="w").pack(fill="x", padx=28, pady=(0, 10))
+        self.list = ctk.CTkScrollableFrame(self, fg_color=theme.CARD, corner_radius=10,
+                                           border_width=1, border_color=theme.STROKE, height=120)
+        self.list.pack(fill="both", expand=True, padx=28)
+
         self._failed: list[str] = list(getattr(app, "hotkeys_failed", []))
         self._render()
         self.bind("<Escape>", lambda _e: self._close())
@@ -670,61 +906,61 @@ class HotkeysDialog(ModalBase):
 
 
 # -------------------------------------------------------- organizar ventanas ---
-class LayoutDialog(ModalBase):
+class LayoutDialog(_PlusModal):
     def __init__(self, master, app):
         super().__init__(master, tr("Organizar ventanas"), 500, 520)
         self.app = app
         self.s = app.settings
-        ctk.CTkLabel(self, text=tr("Organizar ventanas"), font=theme.font(20, "bold"),
-                     text_color=theme.TEXT).pack(anchor="w", padx=28, pady=(22, 2))
-        ctk.CTkLabel(self, text=tr("Reparte las ventanas de los clones abiertos para verlas "
+        self._foot = ctk.CTkFrame(self, fg_color="transparent")
+        self._foot.pack(side="bottom", fill="x", padx=28, pady=16)
+        _ghost(self._foot, tr("Cerrar"), self._save_and_close).pack(side="right")
+        _primary(self._foot, tr("Organizar ahora"), self._go, width=170).pack(side="right", padx=(0, 10))
+        _title(self, tr("Organizar ventanas"))
+        body = self._body = _body(self)
+
+        ctk.CTkLabel(body, text=tr("Reparte las ventanas de los clones abiertos para verlas "
                                    "todas a la vez, sin taparse."),
-                     font=theme.font(12), text_color=theme.MUTED, wraplength=440,
-                     justify="left").pack(anchor="w", padx=28, pady=(0, 12))
+                     font=theme.font(12), text_color=theme.MUTED, wraplength=400,
+                     justify="left", anchor="w").pack(fill="x", padx=_IN, pady=(0, 12))
 
         self._modes = {"grid": tr("Cuadricula"), "columns": tr("Columnas"), "rows": tr("Filas")}
-        _label(self, tr("Disposicion")).pack(anchor="w", padx=28)
+        _label(body, tr("Disposicion")).pack(anchor="w", padx=_IN)
         self.mode = ctk.CTkSegmentedButton(
-            self, values=list(self._modes.values()), fg_color=theme.INPUT,
+            body, values=list(self._modes.values()), fg_color=theme.INPUT,
             selected_color=theme.ACCENT, selected_hover_color=theme.ACCENT_HOVER,
             unselected_color=theme.INPUT, unselected_hover_color=theme.CARD_HOVER,
             text_color=theme.TEXT)
         self.mode.set(self._modes.get(str(self.s.get("layout_mode")), self._modes["grid"]))
-        self.mode.pack(fill="x", padx=28, pady=(4, 12))
+        self.mode.pack(fill="x", padx=_IN, pady=(4, 12))
 
         mons = winextra.monitors()
         self._mon_values = [tr("Monitor {n}").format(n=m["index"] + 1)
                             + ("  ·  " + tr("principal") if m.get("primary") else "")
                             for m in mons] or [tr("Monitor {n}").format(n=1)]
-        _label(self, tr("Monitor")).pack(anchor="w", padx=28)
+        _label(body, tr("Monitor")).pack(anchor="w", padx=_IN)
         try:
             current = int(self.s.get("layout_monitor") or 0)
         except (TypeError, ValueError):
             current = 0
         if not 0 <= current < len(self._mon_values):
             current = 0
-        self.monitor = _menu(self, self._mon_values, self._mon_values[current])
-        self.monitor.pack(fill="x", padx=28, pady=(4, 12))
+        self.monitor = _menu(body, self._mon_values, self._mon_values[current])
+        self.monitor.pack(fill="x", padx=_IN, pady=(4, 12))
 
-        self.profiles = _check(self, tr("Organizar tambien al abrir un perfil de arranque"))
-        self.profiles.pack(anchor="w", padx=28, pady=(2, 4))
+        self.profiles = _check(body, tr("Organizar tambien al abrir un perfil de arranque"))
+        self.profiles.pack(anchor="w", padx=_IN, pady=(2, 4))
         if self.s.get("layout_profiles"):
             self.profiles.select()
 
         n = app.manager.running_count()
-        ctk.CTkLabel(self, text=(tr("Ahora mismo hay 1 clon abierto.") if n == 1 else
+        ctk.CTkLabel(body, text=(tr("Ahora mismo hay 1 clon abierto.") if n == 1 else
                                  tr("Ahora mismo hay {n} clones abiertos.").format(n=n)),
                      font=theme.font(12), text_color=theme.MUTED, anchor="w").pack(
-                         fill="x", padx=28, pady=(10, 0))
-        ctk.CTkLabel(self, text=tr("Puedes darle un atajo global a esta accion desde "
+                         fill="x", padx=_IN, pady=(10, 0))
+        ctk.CTkLabel(body, text=tr("Puedes darle un atajo global a esta accion desde "
                                    "«Atajos globales»."),
-                     font=theme.font(11), text_color=theme.FAINT, anchor="w", wraplength=440,
-                     justify="left").pack(fill="x", padx=28, pady=(4, 0))
-
-        actions = ctk.CTkFrame(self, fg_color="transparent")
-        actions.pack(side="bottom", fill="x", padx=28, pady=16)
-        _ghost(actions, tr("Cerrar"), self._save_and_close).pack(side="right")
-        _primary(actions, tr("Organizar ahora"), self._go, width=170).pack(side="right", padx=(0, 10))
+                     font=theme.font(11), text_color=theme.FAINT, anchor="w", wraplength=400,
+                     justify="left").pack(fill="x", padx=_IN, pady=(4, 8))
         self.bind("<Escape>", lambda _e: self._save_and_close())
 
     def values(self) -> dict:

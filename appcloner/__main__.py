@@ -177,6 +177,21 @@ def _backup_all(data: str | None = None) -> int:
         i18n.set_language(settings.get("language"))
         winextra.toast("AppCloner", tr("La copia automatica termino con errores ({n}). Abre "
                                        "«Copias automaticas» para verlos.").format(n=len(rep.errors)))
+    # Un clon que esta abierto todos los dias a la hora de la copia no se copia
+    # nunca, y nada mas lo diria: se avisa cuando lleva una semana sin copia, y
+    # como mucho una vez por semana.
+    stale = autobackup.stale_open(rep)
+    if stale and settings.get("notifications") and autobackup.notice_due("open"):
+        i18n.set_language(settings.get("language"))
+        if len(stale) == 1:
+            text = tr("{name} lleva una semana o mas sin copia: estaba abierto a la hora de "
+                      "la copia. Cierralo un momento y pulsa «Copiar ahora», o elige otra "
+                      "hora.").format(name=stale[0])
+        else:
+            text = tr("{names} llevan una semana o mas sin copia: estaban abiertos a la hora "
+                      "de la copia. Cierralos un momento y pulsa «Copiar ahora», o elige otra "
+                      "hora.").format(names=", ".join(stale[:3]) + ("…" if len(stale) > 3 else ""))
+        winextra.toast("AppCloner", text)
     return 7 if rep.errors else 0
 
 

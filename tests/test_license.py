@@ -5,6 +5,7 @@ La parte de la tienda (red) esta en `test_license_online.py`.
 import json
 import os
 from datetime import date, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -262,6 +263,36 @@ def test_remove_forgets_the_license(clean):
     assert lic.remove() is True              # quitar dos veces no falla
 
 
+def test_a_license_file_held_open_is_not_reported_as_removed(clean, monkeypatch):
+    """En Windows un archivo abierto por otro (el antivirus, otro hilo leyendolo)
+    no se deja borrar. Antes eso se tragaba en silencio: la app decia «Licencia
+    quitada» y la licencia seguia puesta."""
+    lic.activate(lic.build_token(SEED, "Ana", "P-1"))
+    monkeypatch.setattr(lic, "_RETRY_SECONDS", 0.2)
+    real = Path.unlink
+
+    def busy(self, *a, **k):
+        if self.name == "license.json":
+            raise PermissionError(13, "en uso")
+        return real(self, *a, **k)
+    monkeypatch.setattr(Path, "unlink", busy)
+    with pytest.raises(lic.LicenseError) as exc:
+        lic.remove()
+    assert exc.value.code == "locked"
+    assert lic.current() is not None                # sigue puesta, y se ha dicho
+
+    # Un bloqueo de un instante se espera, no se convierte en error.
+    tries = {"n": 0}
+
+    def flaky(self, *a, **k):
+        if self.name == "license.json" and tries["n"] < 2:
+            tries["n"] += 1
+            raise PermissionError(13, "en uso")
+        return real(self, *a, **k)
+    monkeypatch.setattr(Path, "unlink", flaky)
+    assert lic.remove() is True and lic.current() is None and tries["n"] == 2
+
+
 def test_a_store_key_without_a_store_says_so(clean):
     # Esta rama del codigo no trae tienda configurada: una clave que no es
     # firmada tiene que explicarlo, no decir «clave incorrecta».
@@ -285,6 +316,11 @@ def test_trial_runs_fourteen_days_and_cannot_be_restarted(clean):
     assert over.state == "trial_over" and not over.active
     assert lic.start_trial(s, day0 + timedelta(days=30)) is False
     assert lic.status(s, day0 + timedelta(days=400)).state == "trial_over"
+
+
+def test_trial_days_follow_the_local_calendar(clean):
+    # Con UTC, en Colombia la prueba vencia a las 19:00 mientras decia «1 dia».
+    assert lic._today() == date.today()
 
 
 def test_trial_is_not_extended_by_a_clock_set_back_or_a_broken_value(clean):

@@ -11,9 +11,10 @@ Una sola caja para pegar la clave, dos clases de clave:
    Ed25519 y la app solo lleva la clave PUBLICA, asi que se comprueba aqui mismo:
    sin servidor, sin red y sin caducar aunque la tienda cierre. Se vuelve a
    comprobar en cada arranque, de modo que editar el archivo a mano no sirve.
-2. **Clave de la tienda** — la que entrega la pasarela al pagar. Se valida UNA
-   vez contra su endpoint publico (`license_online`) y se guarda el resultado. No
-   se vuelve a llamar a casa.
+2. **Clave de la tienda** — la que entrega la pasarela al pagar. Se comprueba
+   contra su endpoint publico (`license_online`) al activarla, y se guarda el
+   resultado. Solo se vuelve a hablar con la tienda al quitarla de un equipo,
+   para liberar su activacion: ni al arrancar ni cada X dias.
 
 Lo que esto NO es: una proteccion anticopia. El codigo es publico y quien quiera
 quitar la comprobacion puede hacerlo. Es la manera de que quien apoya el proyecto
@@ -30,6 +31,7 @@ import base64
 import binascii
 import json
 import re
+import time
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timezone
 
@@ -57,8 +59,9 @@ _KINDS = ("signed", "polar", "gumroad")
 class LicenseError(Exception):
     """La clave no se pudo activar. `code` lo explica (la interfaz lo traduce).
 
-    `empty`, `format`, `signature`, `product` para las claves firmadas, y los de
-    `license_online.OnlineError` para las de la tienda.
+    `empty`, `format`, `signature`, `product` para las claves firmadas, los de
+    `license_online.OnlineError` para las de la tienda, y `locked` cuando otro
+    programa no deja escribir ni borrar el archivo de la licencia.
     """
 
     def __init__(self, code: str, detail: str = "") -> None:
@@ -246,6 +249,55 @@ def _forget_cache() -> None:
     _cache = None
 
 
+# En Windows, un archivo que otro tiene abierto no se deja borrar ni sustituir:
+# el antivirus que lo revisa justo despues de leerlo, o el gestor leyendolo en
+# otro hilo. Dura milisegundos; se reintenta un rato corto.
+_RETRY_SECONDS = 2.0
+
+
+def _retrying(action) -> bool:
+    """Hace `action()` reintentando mientras Windows diga que el archivo esta en uso."""
+    deadline = time.monotonic() + _RETRY_SECONDS
+    while True:
+        try:
+            action()
+            return True
+        except FileNotFoundError:
+            return True
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.05)
+
+
+def _save(record: dict) -> None:
+    text = json.dumps(record, indent=2, ensure_ascii=False)
+    if not _retrying(lambda: paths.write_atomic(_file(), text)):
+        raise LicenseError("locked")
+
+
+def stored_kind() -> str:
+    """Tipo de la licencia guardada en este equipo ("signed", "polar", "gumroad") o "".
+
+    Lee la ficha aunque ya no valga: quitarla o sustituirla tiene que avisar a la
+    tienda igual, y el dialogo decide con esto si la espera va en otro hilo.
+    """
+    return str((_read_record() or {}).get("kind") or "")
+
+
+def activation_goes_online(text: str) -> bool:
+    """True si activar `text` hablara con la tienda.
+
+    Una clave de la tienda, siempre. Una firmada, solo cuando sustituye a una de
+    Polar: `activate` libera por red la activacion de la anterior.
+    """
+    key = clean_key(text)
+    if not looks_signed(key):
+        return True
+    previous = _read_record() or {}
+    return previous.get("kind") == "polar" and previous.get("key") != key
+
+
 def activate(text: str, post=None) -> License:
     """Activa la clave pegada por el usuario. Devuelve la licencia o lanza.
 
@@ -270,7 +322,7 @@ def activate(text: str, post=None) -> License:
         except online.OnlineError as exc:
             raise LicenseError(exc.code, exc.detail) from exc
     record["activated"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    paths.write_atomic(_file(), json.dumps(record, indent=2, ensure_ascii=False))
+    _save(record)
     _forget_cache()
     if previous and previous.get("kind") == "polar" and previous.get("key") != key:
         # Se cambio de clave: la activacion de la anterior ya no se usa aqui.
@@ -289,7 +341,8 @@ def remove(post=None) -> bool:
 
     Sirve para mudarse de PC: libera la activacion (Polar) para usarla en el
     nuevo. Si no hay red, la licencia se quita igual y el hueco se libera desde
-    el portal de la tienda.
+    el portal de la tienda. Lanza `LicenseError("locked")` si otro programa no
+    deja borrar el archivo: la licencia sigue puesta, y hay que decirlo.
     """
     record = _read_record()
     freed = True
@@ -299,18 +352,23 @@ def remove(post=None) -> bool:
         except Exception:      # noqa: BLE001
             freed = False
     f = _file()
-    for cand in (f, f.with_suffix(f.suffix + ".bak")):
-        try:
-            cand.unlink()
-        except OSError:
-            pass
+    gone = [_retrying(cand.unlink) for cand in (f, f.with_suffix(f.suffix + ".bak"))]
     _forget_cache()
+    if not all(gone):
+        # Mejor decirlo que dar la licencia por quitada con el archivo ahi.
+        raise LicenseError("locked")
     return freed
 
 
 # ------------------------------------------------------------------- prueba ---
 def _today() -> date:
-    return datetime.now(timezone.utc).date()
+    """Fecha del calendario de la persona, no la de Greenwich.
+
+    Con UTC, en Colombia la prueba vencia a las 19:00 del dia 13 mientras la
+    ventana decia «1 dia». Con la fecha local, «1 dia» es hoy, y vence a
+    medianoche.
+    """
+    return date.today()
 
 
 def trial_days_left(settings, today: date | None = None) -> int | None:

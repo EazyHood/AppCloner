@@ -10,10 +10,13 @@ dia que se pierde es tarde para acordarse de la copia manual.
 Decisiones que no son obvias:
 
 - **Un clon abierto no se copia.** Sus bases SQLite estan a medio escribir y la
-  copia saldria corrupta sin avisar. Se anota como «abierto» y entra en la
-  siguiente pasada. Preguntar si esta abierto no puede escribir en `clones.json`:
-  esto corre tambien desde una tarea programada, con el gestor abierto al lado,
-  y el gestor reescribe ese archivo entero.
+  copia saldria corrupta sin avisar. Se anota como «abierto», con la fecha de su
+  ultima copia buena, y se intenta en la siguiente pasada. Un clon que SIEMPRE
+  esta abierto a esa hora (WhatsApp, el correo) no entraria nunca: si lleva una
+  semana sin copia, la tarea lo dice en una notificacion, como mucho una vez por
+  semana. Preguntar si esta abierto no puede escribir en `clones.json`: esto
+  corre tambien desde una tarea programada, con el gestor abierto al lado, y el
+  gestor reescribe ese archivo entero.
 - **Mismo formato que la copia manual** (`.acbackup`): lo que se guarda aqui se
   restaura con «Restaurar copia de un clon», que es gratis. Si Plus se desactiva,
   las copias siguen siendo de quien las hizo.
@@ -40,7 +43,7 @@ import tempfile
 import threading
 import zipfile
 from dataclasses import asdict, dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -107,7 +110,7 @@ class Report:
     started: str = ""
     finished: str = ""
     saved: list = field(default_factory=list)      # {"name", "file", "mb", "unreadable"}
-    skipped: list = field(default_factory=list)    # {"name", "reason"}
+    skipped: list = field(default_factory=list)    # {"name", "reason"[, "last"]}
     errors: list = field(default_factory=list)     # {"name", "error"}
     cancelled: bool = False
     busy: bool = False                             # ya habia otra pasada en marcha
@@ -190,6 +193,86 @@ def list_backups(folder: Path) -> list[Path]:
         return sorted(p for p in folder.iterdir() if p.is_file() and _OURS.match(p.name))
     except OSError:
         return []
+
+
+def last_backup_time(dest, clone) -> str:
+    """Fecha de la copia mas reciente de `clone` en `dest` (ISO, hora local), o "".
+
+    Sale del nombre del archivo, que es la hora en que se hizo. Busca la carpeta
+    por el id y no la renombra: esto se pregunta tambien por los clones que se
+    saltan, y saltarse un clon no deberia tocar nada en disco.
+    """
+    suffix = f" [{clone.id}]"
+    newest = ""
+    try:
+        folders = [d for d in Path(dest).iterdir() if d.is_dir() and d.name.endswith(suffix)]
+    except OSError:
+        return ""
+    for folder in folders:
+        files = list_backups(folder)
+        if files and files[-1].name > newest:
+            newest = files[-1].name
+    if not newest:
+        return ""
+    try:
+        return datetime.strptime(newest[:17], "%Y-%m-%d_%H%M%S").isoformat(timespec="minutes")
+    except ValueError:
+        return ""
+
+
+def stale_open(report, days: int = 7, now: datetime | None = None) -> list[str]:
+    """Clones que la pasada salto por estar abiertos y llevan `days` dias o mas sin copia.
+
+    Acepta el `Report` o el dict guardado. Sin copia ninguna cuenta como viejo: es
+    justo el caso del clon que esta abierto todos los dias a la hora de la copia.
+    """
+    skipped = report.get("skipped") if isinstance(report, dict) else getattr(report, "skipped", [])
+    limit = (now or datetime.now()) - timedelta(days=days)
+    out = []
+    for s in skipped or []:
+        if s.get("reason") != SKIP_OPEN:
+            continue
+        try:
+            last = datetime.fromisoformat(str(s.get("last") or ""))
+        except ValueError:
+            last = None
+        if last is not None and last.tzinfo is not None:
+            last = last.astimezone().replace(tzinfo=None)
+        if last is None or last <= limit:
+            out.append(str(s.get("name") or "?"))
+    return out
+
+
+def _notices_file() -> Path:
+    return paths.data_dir() / "autobackup_avisos.json"
+
+
+def notice_due(kind: str, every_days: int = 7, now: datetime | None = None) -> bool:
+    """True si toca avisar de `kind` y lo apunta; False si ya se aviso hace menos de `every_days`.
+
+    Una notificacion que sale cada dia por lo mismo se aprende a ignorar, y con
+    ella las que importan.
+    """
+    now = now or datetime.now()
+    f = _notices_file()
+    try:
+        data = json.loads(f.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            data = {}
+    except (OSError, ValueError):
+        data = {}
+    try:
+        last = datetime.fromisoformat(str(data.get(kind) or ""))
+    except ValueError:
+        last = None
+    if last is not None and timedelta(0) <= now - last < timedelta(days=every_days):
+        return False
+    data[kind] = now.isoformat(timespec="seconds")
+    try:
+        paths.write_atomic(f, json.dumps(data, indent=2))
+    except OSError:
+        pass
+    return True
 
 
 def prune(folder: Path, keep: int) -> int:
@@ -360,7 +443,11 @@ def run(clones, dest, keep: int = 5, on_progress=None, cancel=None) -> Report:
                     pass
             reason = skip_reason(clone)
             if reason:
-                rep.skipped.append({"name": clone.name, "reason": reason})
+                entry = {"name": clone.name, "reason": reason}
+                if reason == SKIP_OPEN:
+                    # Para saber si «la siguiente pasada» llega de verdad.
+                    entry["last"] = last_backup_time(dest, clone)
+                rep.skipped.append(entry)
                 continue
             folder = clone_folder(dest, clone)
             try:
@@ -564,6 +651,9 @@ def is_scheduled(task: str | None = None) -> bool:
         return False
 
 
+_SCHEDULE_LOCK = threading.Lock()
+
+
 def sync_schedule(settings, plus_active: bool) -> bool:
     """Deja la tarea como dicen los ajustes. True si quedo programada.
 
@@ -571,11 +661,17 @@ def sync_schedule(settings, plus_active: bool) -> bool:
     sigue apuntando al `.exe` aunque se haya movido de carpeta, y deja de existir
     si la prueba de Plus termino (una tarea que despierta cada dia para no hacer
     nada es ruido en el equipo de otro).
+
+    Corre en hilos aparte (`schtasks` tarda), asi que dos guardados seguidos
+    pueden solaparse. Van de uno en uno y cada uno lee los ajustes al empezar: el
+    ultimo deja la tarea como dicen los ajustes de ese momento, en vez de que un
+    «crear» lento llegue despues de un «quitar».
     """
-    if plus_active and settings.get("autobackup_enabled"):
-        return schedule(str(settings.get("autobackup_when") or "DAILY"),
-                        clean_time(settings.get("autobackup_time")),
-                        anchor=settings.get("autobackup_anchor"))
-    if is_scheduled():
-        unschedule()
-    return False
+    with _SCHEDULE_LOCK:
+        if plus_active and settings.get("autobackup_enabled"):
+            return schedule(str(settings.get("autobackup_when") or "DAILY"),
+                            clean_time(settings.get("autobackup_time")),
+                            anchor=settings.get("autobackup_anchor"))
+        if is_scheduled():
+            unschedule()
+        return False

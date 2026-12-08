@@ -2,14 +2,16 @@
 
 Las tiendas que entregan una clave por compra (Polar, Gumroad) exponen un
 endpoint PUBLICO, sin token, pensado justo para esto: que una app de escritorio
-pregunte «¿esta clave es de mi tienda?». La app se lo pregunta una vez, al
-activar, y guarda la respuesta. No vuelve a llamar: ni al arrancar ni cada X dias.
+pregunte «¿esta clave es de mi tienda?». La app se lo pregunta al activar y
+guarda la respuesta. Solo vuelve a llamar al quitar la licencia de un equipo,
+para liberar su activacion (Polar): ni al arrancar ni cada X dias.
 
 Que sale del equipo, y cuando (se le dice al usuario en el dialogo):
 
 - Solo al pulsar «Activar» o «Quitar la licencia de este equipo».
-- La clave pegada, el identificador publico de la tienda y, con Polar, el nombre
-  de este equipo, para que el comprador reconozca sus activaciones en su portal.
+- La clave pegada, el identificador publico de la tienda, la version de
+  AppCloner (en el User-Agent) y, con Polar, el nombre de este equipo, para que
+  el comprador reconozca sus activaciones en su portal.
 
 Que NO se guarda: la respuesta de la tienda trae el correo, el nombre y la
 direccion de facturacion del comprador. De todo eso solo se conservan los
@@ -204,9 +206,15 @@ def activate(key: str, post=None) -> dict:
 
 
 def deactivate(record: dict, post=None) -> bool:
-    """Libera en la tienda la activacion de este equipo. True si quedo libre."""
+    """Libera en la tienda la activacion de este equipo.
+
+    True si no queda nada pendiente que la app pueda hacer: con Polar, que la
+    activacion quedo libre. Con una clave firmada no hay tienda, y Gumroad no
+    tiene forma de devolver un uso (solo el vendedor puede reiniciar la cuenta),
+    asi que tampoco hay nada que pedirle; el dialogo explica cada caso.
+    """
     if (record or {}).get("kind") != "polar":
-        return True                       # Gumroad no tiene nada que liberar
+        return True
     if cfg.PROVIDER != "polar" or not cfg.provider_ready():
         return False
     return _polar_deactivate(str(record.get("key") or ""),

@@ -118,11 +118,48 @@ def test_an_open_clone_is_skipped_instead_of_half_copied(tmp_path, notepad, cloc
         rep = ab.run([c], tmp_path / "copias")
     finally:
         release(handle)
-    assert rep.saved == [] and rep.skipped == [{"name": "Abierto", "reason": ab.SKIP_OPEN}]
+    assert rep.saved == [] and rep.skipped == [{"name": "Abierto", "reason": ab.SKIP_OPEN,
+                                                "last": ""}]
     assert not list((tmp_path / "copias").rglob("*.acbackup"))
     # Cerrado, la siguiente pasada si lo copia.
     assert not ab.is_open(c)
-    assert len(ab.run([c], tmp_path / "copias").saved) == 1
+    saved = ab.run([c], tmp_path / "copias").saved
+    assert len(saved) == 1
+    # Abierto otra vez: el salto dice de cuando es su ultima copia buena.
+    handle = hold_exclusive(paths.profile_path(c.id) / "profile" / "lockfile")
+    try:
+        rep = ab.run([c], tmp_path / "copias")
+    finally:
+        release(handle)
+    stamp = os.path.basename(saved[0]["file"])[:17]
+    assert rep.skipped[0]["last"] == datetime.strptime(stamp, "%Y-%m-%d_%H%M%S").isoformat(
+        timespec="minutes")
+
+
+def test_a_clone_that_is_always_open_gets_noticed_once_a_week(tmp_path):
+    now = datetime(2026, 12, 10, 13, 0)
+    rep = ab.Report(skipped=[
+        {"name": "WhatsApp", "reason": ab.SKIP_OPEN, "last": "2026-12-01T13:00"},   # 9 dias
+        {"name": "Correo", "reason": ab.SKIP_OPEN, "last": "2026-12-08T13:00"},     # 2 dias
+        {"name": "Nuevo", "reason": ab.SKIP_OPEN, "last": ""},                      # ninguna
+        {"name": "Con zona", "reason": ab.SKIP_OPEN, "last": "2026-12-09T18:00:00+00:00"},
+        {"name": "Invitado", "reason": ab.SKIP_GUEST}])
+    assert ab.stale_open(rep, now=now) == ["WhatsApp", "Nuevo"]
+    # Tambien con el informe guardado en disco (un dict).
+    assert ab.stale_open(json.loads(json.dumps(rep.__dict__)), now=now) == ["WhatsApp", "Nuevo"]
+    assert ab.stale_open(ab.Report(), now=now) == []
+
+    try:
+        ab._notices_file().unlink()
+    except OSError:
+        pass
+    assert ab.notice_due("open", now=now) is True
+    assert ab.notice_due("open", now=now + timedelta(days=3)) is False    # no cada dia
+    assert ab.notice_due("open", now=now + timedelta(days=7)) is True
+    # Un reloj atrasado no calla el aviso para siempre.
+    assert ab.notice_due("open", now=now - timedelta(days=30)) is True
+    ab._notices_file().write_text("{roto", encoding="utf-8")
+    assert ab.notice_due("open", now=now) is True
 
 
 def test_clones_with_nothing_to_keep_are_skipped_with_a_reason(tmp_path, notepad, clock):
@@ -543,6 +580,16 @@ def test_backup_all_command_runs_and_reports(monkeypatch, tmp_path):
     # Otra pasada ya en marcha: no es un fallo.
     monkeypatch.setattr(ab, "run_from_settings", lambda settings: ab.Report(busy=True))
     assert cli.main() == 0 and len(toasts) == 1
+    # Un clon abierto a esa hora todos los dias: aviso al pasar una semana sin
+    # copia, y no otra vez al dia siguiente.
+    try:
+        ab._notices_file().unlink()
+    except OSError:
+        pass
+    stale = ab.Report(skipped=[{"name": "WhatsApp", "reason": ab.SKIP_OPEN, "last": ""}])
+    monkeypatch.setattr(ab, "run_from_settings", lambda settings: stale)
+    assert cli.main() == 0 and len(toasts) == 2 and "WhatsApp" in toasts[-1][1]
+    assert cli.main() == 0 and len(toasts) == 2
 
 
 def test_report_file_survives_garbage(tmp_path):

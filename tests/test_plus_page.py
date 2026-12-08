@@ -54,6 +54,11 @@ def test_buy_button_matches_the_store_config():
         assert page.buy[0]["data-checkout"] == cfg.PROVIDER
     else:
         assert href == "#checkout-pending" and page.buy[0]["data-checkout"] == "pending"
+        # Sin tienda el boton no puede llevar a ninguna parte: se oculta, y el
+        # ancla existe y dice cuando abre la tienda.
+        text = PAGE.read_text(encoding="utf-8")
+        assert 'id="checkout-pending"' in text
+        assert '.buy[data-checkout="pending"]' in text
 
 
 def test_the_app_points_at_this_page():
@@ -130,5 +135,10 @@ def test_page_keeps_its_promises_in_plain_sight():
     text = " ".join(text.split())
     for promise in ("One payment. No subscription.", "Free, as it has always been",
                     "Nothing moves from the left column to this one.",
-                    "does not contact the store again"):
+                    "does not contact the store at any other time"):
         assert promise in text, promise
+    # Lo que la segunda revision encontro prometido sin respaldo en el codigo, o
+    # leible como herramienta de multicuenta: que no vuelva.
+    for gone in ("up to five activations", "Proxy and user agent", "cannot take over a shortcut",
+                 "checked once over the internet", "Your key keeps working."):
+        assert gone not in text, gone
