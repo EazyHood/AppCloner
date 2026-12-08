@@ -45,7 +45,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import paths, syscmd, updates
+from . import childenv, paths, syscmd, updates
 
 NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 
@@ -278,11 +278,17 @@ def launch_helper(relaunch: bool = True) -> bool:
     script.write_text(_helper_script(exe, Path(mark["file"]), os.getpid(), result,
                                      relaunch), encoding="utf-8-sig")
     try:
-        subprocess.Popen(
-            [syscmd.powershell(), "-NoProfile", "-NonInteractive",
-             "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden",
-             "-File", str(script)],
-            creationflags=NO_WINDOW, close_fds=True, cwd=str(d))
+        # El ayudante vuelve a abrir ESTE mismo .exe cuando AppCloner ya se cerro.
+        # Con las _PYI_* heredadas, PyInstaller lo tomaria por un subproceso de la
+        # instancia cerrada y buscaria su carpeta temporal, ya borrada: hay que pedir
+        # una instancia nueva (ver core/childenv.restart_environment).
+        with childenv.standard_dll_search():
+            subprocess.Popen(
+                [syscmd.powershell(), "-NoProfile", "-NonInteractive",
+                 "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden",
+                 "-File", str(script)],
+                creationflags=NO_WINDOW, close_fds=True, cwd=str(d),
+                env=childenv.restart_environment())
     except OSError:
         return False
     # La marca se quita ya: el ayudante tiene la ruta y, si algo sale mal, el

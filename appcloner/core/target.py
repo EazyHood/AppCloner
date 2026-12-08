@@ -31,7 +31,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import msix, syscmd
+from . import childenv, msix, syscmd
 
 NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 
@@ -67,8 +67,7 @@ def read_lnk(path: str) -> str | None:
     ps = ("$ws = New-Object -ComObject WScript.Shell; "
           "$ws.CreateShortcut($env:APPCLONER_LNK).TargetPath")
     try:
-        import os
-        env = dict(os.environ)
+        env = childenv.environment()
         env["APPCLONER_LNK"] = path
         r = subprocess.run(
             [syscmd.powershell(), "-NoProfile", "-NonInteractive", "-Command", ps],

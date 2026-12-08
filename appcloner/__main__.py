@@ -147,13 +147,40 @@ def _update(apply_now: bool) -> int:
 
 
 def _selftest() -> int:
-    """Importa la app y sale 0. Sirve de smoke test del .exe empaquetado en CI."""
+    """Smoke test del .exe empaquetado, que corre la CI. Sale 0 si todo va bien.
+
+    Importa la app (1 si falla) y comprueba que lo que AppCloner lanza no hereda el
+    entorno de PyInstaller (2 si falla; ver core/childenv). Nunca abre un cuadro de
+    dialogo: en la CI un MessageBox modal dejaria el paso colgado hasta el tiempo
+    maximo. El motivo va a stderr, que en el .exe sin consola no existe, y al
+    fichero de `APPCLONER_SELFTEST_REPORT` si se define: la CI lo muestra al fallar.
+    """
+    import os
+
+    def falla(msg: str, code: int) -> int:
+        if sys.stderr is not None:
+            sys.stderr.write(f"Selftest fallo: {msg}\n")
+        report = os.environ.get("APPCLONER_SELFTEST_REPORT")
+        if report:
+            try:
+                with open(report, "w", encoding="utf-8") as f:
+                    f.write(f"Selftest fallo (codigo {code}): {msg}\n")
+            except OSError:
+                pass
+        return code
+
     try:
         from .ui import app  # noqa: F401
-        return 0
     except Exception as exc:  # noqa: BLE001
-        _err(f"Selftest fallo: {exc}")
-        return 1
+        return falla(f"{type(exc).__name__}: {exc}", 1)
+    # Solo el .exe tiene _MEIPASS, las _PYI_* y el directorio de DLL que limpiar:
+    # es ahi, con el .exe recien compilado, donde esta comprobacion prueba algo.
+    try:
+        from .core import childenv
+        problem = childenv.selfcheck()
+    except Exception as exc:  # noqa: BLE001
+        problem = f"{type(exc).__name__}: {exc}"
+    return falla(problem, 2) if problem else 0
 
 
 _USAGE = """AppCloner {version} - clona apps de Windows con sesiones independientes.

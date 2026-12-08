@@ -1,11 +1,10 @@
 """Utilidades varias de Windows: color de acento, notificaciones toast, monitores."""
 from __future__ import annotations
 
-import os
 import subprocess
 import sys
 
-from . import syscmd
+from . import childenv, syscmd
 
 NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 
@@ -53,13 +52,15 @@ def toast(title: str, message: str) -> None:
     """Muestra una notificacion nativa de Windows (silenciosa si falla)."""
     if sys.platform != "win32":
         return
-    env = dict(os.environ)
+    env = childenv.environment()
     env["APPCLONER_TOAST_TITLE"] = title or ""
     env["APPCLONER_TOAST_MSG"] = message or ""
     try:
-        subprocess.Popen(
-            [syscmd.powershell(), "-NoProfile", "-NonInteractive", "-Command", _TOAST_PS],
-            creationflags=NO_WINDOW, env=env)
+        # Puede seguir vivo cuando AppCloner ya se cerro: sin nada del .exe.
+        with childenv.standard_dll_search():
+            subprocess.Popen(
+                [syscmd.powershell(), "-NoProfile", "-NonInteractive", "-Command", _TOAST_PS],
+                creationflags=NO_WINDOW, env=env)
     except OSError:
         pass
 

@@ -7,6 +7,7 @@ python -m PyInstaller --noconfirm --clean --onefile --windowed --name AppCloner 
   --collect-all customtkinter ^
   --collect-all pystray ^
   --add-data "appcloner/assets;appcloner/assets" ^
+  --runtime-hook "packaging/pyi_rth_appcloner_env.py" ^
   appcloner_main.py
 if not "%APPCLONER_CERT%"=="" (
   echo Firmando el ejecutable...

@@ -35,7 +35,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import msix, paths, syscmd
+from . import childenv, msix, paths, syscmd
 
 # Evita que los subprocesos de consola (PowerShell) abran una ventana negra.
 NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
@@ -343,8 +343,7 @@ def _extract_powershell(path: str, out: Path) -> bool:
         "[System.Drawing.Imaging.ImageFormat]::Png);$b.Dispose();$i.Dispose()}"
     )
     try:
-        import os
-        full = dict(os.environ)
+        full = childenv.environment()
         full["APPCLONER_EXE"] = path
         full["APPCLONER_OUT"] = str(out)
         subprocess.run([syscmd.powershell(), "-NoProfile", "-NonInteractive", "-Command", ps],
